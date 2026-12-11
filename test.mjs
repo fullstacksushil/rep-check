@@ -57,3 +57,27 @@ assert.equal(countReps(sine.map(() => 120), 'min').length, 0); // standing still
 
 assert.ok(analyze([]).error);
 console.log('ok');
+
+// store.js
+import { planProgress, lastWeight, byDay, trend, convert, formKey } from './store.js';
+const plan = [{ ex: 'Barbell Squat', sets: 2, reps: 8 }, { ex: 'Plank', sets: 1, reps: 1 }, { ex: 'Barbell Squat', sets: 1, reps: 5 }];
+const log = [
+  { id: 1, day: '2026-12-10', ex: 'Barbell Squat', reps: 8, weight: 60, unit: 'kg', score: 80 },
+  { id: 2, day: '2026-12-11', ex: 'Barbell Squat', reps: 8, weight: 100, unit: 'lb', score: 90 },
+  { id: 3, day: '2026-12-11', ex: 'Barbell Squat', reps: 6, weight: '', unit: 'kg', score: null },
+  { id: 4, day: '2026-12-11', ex: 'Barbell Squat', reps: 5, weight: 70, unit: 'kg', score: 70 },
+];
+let pp = planProgress(plan, log, '2026-12-11');
+assert.deepEqual(pp.items.map(i => i.done), [2, 0, 1]);
+assert.equal(pp.current.ex, 'Plank'); assert.equal(pp.setsDone, 3); assert.equal(pp.setsTotal, 4);
+assert.equal(planProgress(plan, [], '2026-12-11').current.ex, 'Barbell Squat');
+assert.equal(lastWeight(log, 'Barbell Squat', 4), 100);
+assert.equal(lastWeight(log, 'Plank'), '');
+const days = byDay(log);
+assert.deepEqual(days.map(d => d.day), ['2026-12-11', '2026-12-10']); assert.equal(days[0].groups[0].sets.length, 3);
+const tr = trend(log, 'Barbell Squat', 'kg');
+assert.deepEqual(tr.map(p => [p.weight, p.reps, p.score]), [[60, 8, 80], [70, 8, 80]]);
+assert.equal(convert(100, 'lb', 'kg'), 45.4);
+assert.deepEqual(['Barbell Squat', 'Pullups', 'Chin-Up', 'Push-Up', 'Barbell Shoulder Press', 'Hammer Curls', 'Lying Leg Curls', 'Barbell Deadlift', 'Plank', 'Overhead press', 'Bicep curl', 'Push-up', 'Pull-up'].map(formKey),
+  ['squat', 'pullup', 'pullup', 'pushup', 'press', 'curl', null, 'deadlift', null, 'press', 'curl', 'pushup', 'pullup']);
+console.log('store ok');

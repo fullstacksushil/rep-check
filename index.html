@@ -42,67 +42,170 @@ button.rec { background: var(--bad); color: #fff; }
 .item span { color: var(--muted); }
 .list { display: flex; flex-direction: column; gap: 8px; }
 video.playback { width: 100%; max-height: 60dvh; border-radius: 16px; background: #000; }
+.grow { flex: 1; min-width: 0; }
+input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 10px; width: 100%; }
+input[type=number] { width: 64px; text-align: center; }
+label { display: flex; flex-direction: column; gap: 4px; flex: 1; color: var(--muted); font-size: 14px; }
+label input { width: 100% !important; text-align: left !important; font-size: 18px; }
+.plan { align-items: center; }
+.plan input { flex: none; }
+.plan button, .set button { min-height: 44px; min-width: 44px; padding: 0; background: none; color: var(--muted); font-size: 22px; }
+.set { display: flex; align-items: center; justify-content: space-between; padding: 0 0 0 12px; border-radius: 10px; background: var(--card); }
+.small { font-size: 14px; }
+details { color: var(--muted); }
+summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--ink); }
+img.demo { width: 100%; border-radius: 16px; background: #fff; }
+.restbar { position: fixed; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 12px; }
+.restbar > div:first-child { display: flex; align-items: baseline; gap: 12px; max-width: 520px; margin: 0 auto; width: 100%; }
+.restbar b { font-size: 40px; font-variant-numeric: tabular-nums; }
+.restbar .row { max-width: 520px; margin: 0 auto; width: 100%; }
+.restbar .row button { flex: 1; background: var(--bg); }
+.restbar .row button.primary { background: var(--accent); }
+body.resting main { padding-bottom: 200px; }
+.chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { fill: var(--muted); font-size: 11px; }
+.chart .tip { min-height: 24px; color: var(--ink); font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 </head>
 <body>
 <main>
-  <section id="intro">
+  <section id="home">
     <h1>Rep Check</h1>
-    <p>Prop your phone up, hit record, do your set, hit stop. Every rep gets counted and graded.</p>
-    <ul>
-      <li>Side-on to the camera, whole body in frame.</li>
-      <li>Phone still, at hip height.</li>
-      <li>Works for squats, deadlifts, push-ups, curls, overhead press and pull-ups.</li>
-    </ul>
-    <button class="primary" id="open">Open camera</button>
-    <p id="introMsg">Runs on your phone. Your video never leaves it.</p>
+    <p>Plan today, hit start, do your set. Reps get counted and graded on your phone. Nothing leaves it.</p>
+    <h2>Today</h2>
+    <p id="planSum"></p>
+    <div class="list" id="plan"></div>
+    <div class="row">
+      <input id="addEx" list="exlist" placeholder="Add exercise, e.g. Barbell Squat" aria-label="Exercise name" autocomplete="off">
+      <button id="add">Add</button>
+    </div>
+    <datalist id="exlist"></datalist>
+    <div class="row">
+      <label>Rest between sets (s)<input id="restIn" type="number" min="0" max="600" step="15" inputmode="numeric"></label>
+      <label>Weight unit<select id="unitIn"><option>kg</option><option>lb</option></select></label>
+    </div>
+    <button class="primary" id="start">Open camera</button>
+    <p id="homeMsg" class="small"></p>
+    <div class="row">
+      <button id="toHistory">History</button>
+      <button id="toProgress">Progress</button>
+    </div>
+    <details>
+      <summary>How to film</summary>
+      <ul>
+        <li>Side-on to the camera, whole body in frame.</li>
+        <li>Phone still, at hip height.</li>
+        <li>Form check works for squats, deadlifts, push-ups, curls, overhead press and pull-ups. Other exercises are log only.</li>
+      </ul>
+    </details>
   </section>
 
   <section id="live" hidden>
+    <p id="target"></p>
     <div class="stage">
       <canvas id="cam" width="720" height="1280"></canvas>
       <div class="count" id="count"></div>
       <div class="tag" id="tag">Loading AI model…</div>
     </div>
     <div class="row">
+      <button id="liveHome">Home</button>
       <button id="flip" aria-label="Switch camera">Flip</button>
       <button class="primary" id="rec" disabled>Record</button>
     </div>
   </section>
 
   <section id="result" hidden>
+    <p id="setline"></p>
     <div class="score"><b id="score"></b><p id="headline"></p></div>
-    <div class="chips" id="chips" aria-label="Exercise"></div>
+    <div class="row">
+      <label>Reps<input id="repsIn" type="number" min="0" max="200" inputmode="numeric"></label>
+      <label><span>Weight (<span class="unit">kg</span>)</span><input id="wtIn" type="number" min="0" step="0.5" inputmode="decimal" placeholder="none"></label>
+    </div>
+    <button class="primary" id="next">Next set</button>
     <div class="list" id="fixes"></div>
     <video class="playback" id="playback" controls playsinline></video>
-    <h2>Reps</h2>
+    <h2 id="repsHead">Reps</h2>
     <div class="list" id="reps"></div>
+    <p class="small">Wrong exercise? Pick the right one:</p>
+    <div class="chips" id="chips" aria-label="Exercise"></div>
     <div class="row">
+      <button id="discard">Discard set</button>
       <button id="save">Save video</button>
-      <button class="primary" id="again">Record again</button>
+      <button id="resHome">Home</button>
     </div>
+  </section>
+
+  <section id="manual" hidden>
+    <p id="mSet"></p>
+    <h1 id="mName"></h1>
+    <img class="demo" id="mImg" alt="" hidden>
+    <details><summary>How to do it</summary><ol id="mHow"></ol></details>
+    <div class="row">
+      <label>Reps<input id="mReps" type="number" min="0" max="200" inputmode="numeric"></label>
+      <label><span>Weight (<span class="unit">kg</span>)</span><input id="mWt" type="number" min="0" step="0.5" inputmode="decimal" placeholder="none"></label>
+    </div>
+    <div class="row">
+      <button id="mHome">Home</button>
+      <button class="primary" id="mLog">Log set</button>
+    </div>
+  </section>
+
+  <section id="history" hidden>
+    <h1>History</h1>
+    <div class="list" id="days"></div>
+    <button class="primary" data-home>Back</button>
+  </section>
+
+  <section id="progress" hidden>
+    <h1>Progress</h1>
+    <div class="chips" id="pChips" aria-label="Exercise"></div>
+    <div id="charts" class="list"></div>
+    <button class="primary" data-home>Back</button>
   </section>
   <video id="video" playsinline muted></video>
 </main>
 
+<div class="restbar" id="restbar" hidden role="timer" aria-live="off">
+  <div><span>Rest</span><b id="restTime"></b><span id="restNext" class="small"></span></div>
+  <div class="row">
+    <button id="restMinus">−15 s</button>
+    <button id="restPlus">+15 s</button>
+    <button class="primary" id="restSkip">Skip rest</button>
+  </div>
+</div>
+
 <script type="module">
 import { PoseLandmarker, FilesetResolver, DrawingUtils } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
 import { analyze, EX } from './analyze.js';
+import { today, planProgress, lastWeight, byDay, trend, formKey } from './store.js';
 
 const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const DB = 'https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@1932bd844ae839ec2d9bcdc95be43f49636ee0d4/'; // public domain, 880 exercises
 const COUNTDOWN = 5, MAX_SECS = 90;
 const COLOR = { good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)' };
 const MIME = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder?.isTypeSupported(m)) || '';
+const SECTIONS = ['home', 'live', 'result', 'manual', 'history', 'progress'];
 
 const $ = id => document.getElementById(id);
-const show = id => { for (const s of ['intro', 'live', 'result']) $(s).hidden = s !== id; };
+const show = id => { for (const s of SECTIONS) $(s).hidden = s !== id; scrollTo(0, 0); };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+const esc = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+const mmss = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 const video = $('video'), canvas = $('cam'), ctx = canvas.getContext('2d'), draw = new DrawingUtils(ctx);
+
+// Saved on this device only.
+const load = (k, d) => { try { return JSON.parse(localStorage[k]) ?? d; } catch { return d; } };
+let plan = load('rc.plan', []), log = load('rc.log', []), cfg = { rest: 90, unit: 'kg', ...load('rc.cfg', {}) };
+const save = () => { localStorage['rc.plan'] = JSON.stringify(plan); localStorage['rc.log'] = JSON.stringify(log); localStorage['rc.cfg'] = JSON.stringify(cfg); };
+navigator.storage?.persist?.();
+const progress = () => planProgress(plan, log.filter(s => s.reps > 0 && s.ex), today()); // a set with 0 reps doesn't tick the plan
 
 let landmarker, stream, facing = 'user', recording = false, recStart = 0, frames = [];
 let recorder, chunks = [], blob, videoUrl, wake, audio, lastTime = -1, looping = false;
+let entry = null, an = null, setEx = null; // set being reviewed, its analysis, and the planned exercise name (null = free recording)
+let db = new Map();
 
 // Start downloading the model (~9 MB, cached after) as soon as the page opens.
 const ready = (async () => {
@@ -111,15 +214,23 @@ const ready = (async () => {
   try { landmarker = await PoseLandmarker.createFromOptions(files, opts('GPU')); }
   catch { landmarker = await PoseLandmarker.createFromOptions(files, opts('CPU')); }
 })();
-ready.then(() => { $('rec').disabled = false; $('tag').textContent = 'Step into frame'; })
+ready.then(() => { $('rec').disabled = recording; $('tag').textContent = 'Step into frame'; })
   .catch(() => { $('tag').textContent = 'AI model failed to load. Check your connection and reload.'; });
 
+fetch(DB + 'dist/exercises.json').then(r => r.json()).then(a => {
+  db = new Map(a.map(e => [e.name, e]));
+  $('exlist').innerHTML = a.map(e => `<option value="${esc(e.name)}">`).join('');
+}).catch(() => {}); // offline: names are free text anyway
+
+function unlockAudio() { audio ||= new AudioContext(); audio.resume(); } // must happen inside a tap on iOS
 function beep(freq, secs = 0.12) {
+  if (!audio) return;
   const o = audio.createOscillator(), g = audio.createGain();
   o.frequency.value = freq; g.gain.value = 0.25;
   o.connect(g).connect(audio.destination);
   o.start(); o.stop(audio.currentTime + secs);
 }
+const keepAwake = () => { if (!wake || wake.released) navigator.wakeLock?.request('screen').then(w => wake = w, () => {}); };
 
 async function startCamera() {
   stream?.getTracks().forEach(t => t.stop());
@@ -128,12 +239,14 @@ async function startCamera() {
   await video.play();
   canvas.width = video.videoWidth; canvas.height = video.videoHeight;
   canvas.classList.toggle('mirror', facing === 'user'); // display only; recording stays unmirrored
+  keepAwake();
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
+const stopCamera = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
 
 function loop() {
   requestAnimationFrame(loop);
-  if (video.readyState < 2 || video.currentTime === lastTime) return;
+  if (!stream || video.readyState < 2 || video.currentTime === lastTime) return;
   lastTime = video.currentTime;
   ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
   if (!landmarker) return;
@@ -146,27 +259,88 @@ function loop() {
   }
   if (recording) {
     const s = (now - recStart) / 1000;
-    $('tag').textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    $('tag').textContent = mmss(s);
     if (s > MAX_SECS) stopRecording();
   } else {
     $('tag').textContent = lm ? 'Ready' : 'Step into frame';
   }
 }
 
-$('open').onclick = async () => {
-  if (!navigator.mediaDevices?.getUserMedia) { $('introMsg').textContent = 'This browser cannot open the camera. Open the page in Safari or Chrome over https.'; return; }
-  try { await startCamera(); show('live'); }
-  catch { $('introMsg').textContent = 'Camera blocked. Allow camera access in your browser settings, then try again.'; }
-};
+// ---- Screens ----
+function home() {
+  endRest(); stopCamera(); wake?.release();
+  const p = progress();
+  $('plan').innerHTML = p.items.map((it, i) => `<div class="item plan"><div class="grow"><b>${esc(it.ex)}</b><span class="small">${it.done}/${it.sets} done · ${formKey(it.ex) ? 'form check' : 'log only'}</span></div>
+    <input type="number" min="1" max="20" value="${it.sets}" data-i="${i}" data-f="sets" aria-label="Sets"><span>×</span><input type="number" min="1" max="200" value="${it.reps}" data-i="${i}" data-f="reps" aria-label="Reps">
+    <button data-del="${i}" aria-label="Remove ${esc(it.ex)}">×</button></div>`).join('');
+  $('planSum').textContent = !plan.length ? 'No routine yet. Add exercises below, or just open the camera and record.'
+    : p.current ? `${p.setsDone} of ${p.setsTotal} sets done today.` : `All ${p.setsTotal} sets done today. Nice.`;
+  $('start').textContent = p.current ? `Start: ${p.current.ex}, set ${p.current.done + 1} of ${p.current.sets}` : 'Open camera';
+  $('restIn').value = cfg.rest; $('unitIn').value = cfg.unit;
+  show('home');
+}
 
-$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+// Open the next planned set (camera or log form), or a free recording when nothing is planned.
+async function openSet() {
+  const cur = progress().current;
+  setEx = cur?.ex ?? null;
+  if (cur && !formKey(cur.ex)) return showManual(cur);
+  $('target').textContent = cur ? `${cur.ex} · set ${cur.done + 1} of ${cur.sets} · ${cur.reps} reps` : 'Free recording. The exercise is detected for you.';
+  show('live');
+  try { await startCamera(); return true; }
+  catch { home(); $('homeMsg').textContent = 'Camera blocked. Allow camera access in your browser settings, then try again.'; }
+}
 
-$('rec').onclick = async () => {
-  if (recording) return stopRecording();
-  audio ||= new AudioContext(); audio.resume(); // must start inside the tap on iOS
-  $('rec').disabled = $('flip').disabled = true;
-  navigator.wakeLock?.request('screen').then(w => wake = w, () => {}); // keep screen on; never block the countdown
-  for (let i = COUNTDOWN; i > 0; i--) { $('count').textContent = i; beep(660); await sleep(1000); }
+function showManual(cur) {
+  const e = db.get(cur.ex);
+  $('mSet').textContent = `Set ${cur.done + 1} of ${cur.sets} · target ${cur.reps} reps`;
+  $('mName').textContent = cur.ex;
+  $('mImg').hidden = !e?.images?.length;
+  if (e?.images?.length) $('mImg').src = DB + 'exercises/' + e.images[0];
+  $('mHow').innerHTML = (e?.instructions || ['No instructions for this one.']).map(t => `<li>${esc(t)}</li>`).join('');
+  $('mReps').value = cur.reps; $('mWt').value = lastWeight(log, cur.ex);
+  show('manual');
+}
+
+// ---- Rest timer: a deadline checked 4x a second, so a throttled background tab still ends on time ----
+let restEnd = 0, restTick, restThen;
+function startRest(then) {
+  restEnd = Date.now() + cfg.rest * 1000; restThen = then;
+  const cur = progress().current;
+  $('restNext').textContent = cur ? `Next: ${cur.ex}` : '';
+  $('restbar').hidden = false; document.body.classList.add('resting'); keepAwake();
+  clearInterval(restTick);
+  let lastBeep;
+  const tick = () => {
+    const left = Math.ceil((restEnd - Date.now()) / 1000);
+    $('restTime').textContent = mmss(Math.max(0, left));
+    if (left > 0 && left <= 3 && left !== lastBeep) { lastBeep = left; beep(660); }
+    if (left <= 0) { const t = restThen; endRest(); t?.(); }
+  };
+  tick(); restTick = setInterval(tick, 250);
+}
+function endRest() { clearInterval(restTick); restThen = null; $('restbar').hidden = true; document.body.classList.remove('resting'); }
+$('restMinus').onclick = () => { restEnd -= 15000; };
+$('restPlus').onclick = () => { restEnd += 15000; };
+$('restSkip').onclick = () => { restEnd = Math.min(restEnd, Date.now() + 3000); }; // still 3 beeps to get in position
+
+// After a set: rest, then the next one starts by itself.
+async function nextSet() {
+  const cur = progress().current;
+  if (!cur) return home();
+  const live = await openSet();
+  if (formKey(cur.ex) && !live) return; // camera failed, already back home
+  if (!cfg.rest) return live && startRecording();
+  startRest(live ? () => startRecording(0) : () => beep(990, 0.35));
+}
+
+// ---- Recording ----
+async function startRecording(countdown = COUNTDOWN) {
+  if (recording || !stream) return;
+  await ready;
+  $('rec').disabled = $('flip').disabled = $('liveHome').disabled = true;
+  for (let i = countdown; i > 0; i--) { $('count').textContent = i; beep(660); await sleep(1000); }
+  if (!stream) return; // left the screen during the countdown
   $('count').textContent = ''; beep(990, 0.35);
   frames = []; chunks = [];
   recorder = new MediaRecorder(canvas.captureStream(30), MIME ? { mimeType: MIME } : {});
@@ -175,28 +349,42 @@ $('rec').onclick = async () => {
   recStart = performance.now(); recording = true;
   $('tag').classList.add('live');
   Object.assign($('rec'), { disabled: false, textContent: 'Stop', className: 'rec' });
-};
+}
 
 async function stopRecording() {
   if (!recording) return;
-  recording = false; beep(440, 0.25); wake?.release();
+  recording = false; beep(440, 0.25);
   $('tag').classList.remove('live');
   Object.assign($('rec'), { textContent: 'Record', className: 'primary' });
-  $('flip').disabled = false;
+  $('flip').disabled = $('liveHome').disabled = false;
   await new Promise(r => { recorder.onstop = r; recorder.stop(); });
-  stream.getTracks().forEach(t => t.stop()); // camera off while reading results
+  stopCamera(); // camera off while reading results
   blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   $('playback').src = videoUrl = URL.createObjectURL(blob);
-  render(analyze(frames));
+  an = analyze(frames, setEx ? formKey(setEx) : undefined);
+  const ex = setEx ?? (an.error ? '' : an.name);
+  entry = { id: Date.now(), day: today(), ex, reps: an.reps?.length || 0, weight: lastWeight(log, ex), unit: cfg.unit, score: an.reps?.length ? an.score : null };
+  log.push(entry); save();
+  render();
   show('result');
-  scrollTo(0, 0);
 }
 
-function render(r) {
+// Sets with no reps or no exercise are not kept.
+function leaveResult() {
+  if (entry && !(entry.reps > 0 && entry.ex)) log = log.filter(s => s !== entry);
+  entry = null; save();
+}
+
+function render() {
+  const r = an;
+  const cur = progress().items.find(i => i.ex === setEx);
+  $('setline').textContent = setEx ? `${setEx} · set ${log.filter(s => s.day === entry.day && s.ex === setEx).indexOf(entry) + 1}${cur ? ` of ${cur.sets}` : ''}` : 'Free recording';
+  $('repsIn').value = entry.reps; $('wtIn').value = entry.weight;
+  nextLabel();
   $('chips').innerHTML = Object.entries(EX).map(([k, e]) => `<button data-k="${k}" class="${k === r.exercise ? 'on' : ''}">${e.name}</button>`).join('');
-  $('reps').innerHTML = '';
-  if (r.error) { $('score').textContent = '–'; $('headline').textContent = r.error; $('fixes').innerHTML = ''; return; }
+  $('reps').innerHTML = ''; $('repsHead').hidden = !r.reps?.length;
+  if (r.error) { $('score').textContent = '–'; $('score').style.color = ''; $('headline').textContent = r.error; $('fixes').innerHTML = ''; return; }
   const n = r.reps.length;
   $('score').textContent = n ? r.score : '–';
   $('score').style.color = !n ? '' : r.score >= 85 ? COLOR.good : r.score >= 65 ? COLOR.warn : COLOR.bad;
@@ -211,8 +399,117 @@ function render(r) {
   }).join('');
 }
 
-$('chips').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) render(analyze(frames, k)); };
+function nextLabel() {
+  const after = progress().current;
+  $('next').textContent = after ? `Next: ${after.ex}${cfg.rest ? ` (after ${cfg.rest} s rest)` : ''}` : plan.length ? 'Finish workout' : 'Record again';
+}
+
+// ---- History ----
+function showHistory() {
+  const days = byDay(log);
+  $('days').innerHTML = days.length ? days.map(d => `<h2>${new Date(d.day + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}</h2>` +
+    d.groups.map(g => `<b>${esc(g.ex)}</b>` + g.sets.map((s, i) => `<div class="set"><span>Set ${i + 1} · ${s.reps} rep${s.reps === 1 ? '' : 's'}${s.weight ? ` · ${s.weight} ${s.unit}` : ''}${s.score != null ? ` · form ${s.score}` : ''}</span><button data-id="${s.id}" aria-label="Delete set">×</button></div>`).join('')).join('')).join('')
+    : '<p>No sets yet. Finished sets show up here.</p>';
+  show('history');
+}
+$('days').onclick = e => {
+  const id = +e.target.closest('[data-id]')?.dataset.id;
+  if (id && confirm('Delete this set?')) { log = log.filter(s => s.id !== id); save(); showHistory(); }
+};
+
+// ---- Progress: one measure per chart, never two y-axes ----
+let pEx = null;
+function showProgress() {
+  const names = [...new Set([...log].reverse().map(s => s.ex).filter(Boolean))];
+  if (!names.includes(pEx)) pEx = names[0];
+  $('pChips').innerHTML = names.map(n => `<button data-n="${esc(n)}" class="${n === pEx ? 'on' : ''}">${esc(n)}</button>`).join('');
+  if (!pEx) { $('charts').innerHTML = '<p>Log a few sets and your progress shows up here.</p>'; return show('progress'); }
+  const tr = trend(log, pEx, cfg.unit), weighted = tr.some(p => p.weight);
+  const scored = tr.filter(p => p.score != null);
+  $('charts').innerHTML = (weighted ? chart('Top weight', tr.filter(p => p.weight).map(p => [p.day, p.weight]), v => `${v} ${cfg.unit}`)
+    : chart('Best set', tr.map(p => [p.day, p.reps]), v => `${v} reps`))
+    + (scored.length ? chart('Form score', scored.map(p => [p.day, p.score]), v => `${v}/100`, [0, 100]) : '');
+  show('progress');
+}
+$('pChips').onclick = e => { const n = e.target.closest('[data-n]')?.dataset.n; if (n) { pEx = n; showProgress(); } };
+$('charts').onclick = e => { const d = e.target.closest('[data-tip]'); if (d) d.closest('.chart').querySelector('.tip').textContent = d.dataset.tip; };
+$('charts').onmouseover = $('charts').onclick;
+
+function chart(title, pts, fmt, dom) {
+  const W = 340, H = 150, L = 8, R = 56, T = 12, B = 22;
+  const day = s => new Date(s + 'T12:00');
+  const xs = pts.map(p => +day(p[0])), ys = pts.map(p => p[1]);
+  let [lo, hi] = dom || [Math.min(...ys), Math.max(...ys)];
+  if (!dom) { const pad = (hi - lo) * 0.15 || Math.max(1, hi * 0.1); lo = Math.max(0, lo - pad); hi += pad; }
+  const x0 = Math.min(...xs), x1 = Math.max(...xs);
+  const X = t => x1 === x0 ? (L + W - R) / 2 : L + (t - x0) / (x1 - x0) * (W - L - R);
+  const Y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const fmtDay = s => day(s).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${W - R + 6}" y="${Y(v) + 4}">${Math.round(v)}</text>`).join('');
+  const line = pts.length > 1 ? `<polyline fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" points="${pts.map((p, i) => `${X(xs[i])},${Y(p[1])}`).join(' ')}"/>` : '';
+  const dots = pts.map((p, i) => `<g data-tip="${fmtDay(p[0])}: ${fmt(p[1])}"><circle cx="${X(xs[i])}" cy="${Y(p[1])}" r="14" fill="transparent"/><circle cx="${X(xs[i])}" cy="${Y(p[1])}" r="4" fill="var(--accent)" stroke="var(--bg)" stroke-width="2"/></g>`).join('');
+  const last = pts.at(-1);
+  const xl = `<text x="${L}" y="${H - 4}">${fmtDay(pts[0][0])}</text>` + (pts.length > 1 ? `<text x="${W - R}" y="${H - 4}" text-anchor="end">${fmtDay(last[0])}</text>` : '');
+  return `<div class="chart"><h2>${title}</h2><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${title} by day, latest ${fmt(last[1])}">${grid}${line}${dots}${xl}</svg>
+    <p class="tip">Latest: ${fmt(last[1])} on ${fmtDay(last[0])}. Tap a dot for its value.</p></div>`;
+}
+
+// ---- Wiring ----
+$('add').onclick = () => {
+  const ex = $('addEx').value.trim();
+  if (!ex) return $('addEx').focus();
+  const last = [...log].reverse().find(s => s.ex === ex);
+  plan.push({ ex, sets: 3, reps: last?.reps || 8 }); save();
+  $('addEx').value = ''; home();
+};
+$('addEx').onkeydown = e => { if (e.key === 'Enter') $('add').click(); };
+$('plan').onchange = e => { const { i, f } = e.target.dataset; if (f) { plan[i][f] = Math.max(1, Math.round(+e.target.value) || 1); save(); home(); } };
+$('plan').onclick = e => { const i = e.target.closest('[data-del]')?.dataset.del; if (i != null) { plan.splice(i, 1); save(); home(); } };
+$('restIn').onchange = () => { cfg.rest = Math.max(0, Math.round(+$('restIn').value) || 0); save(); };
+$('unitIn').onchange = () => { cfg.unit = $('unitIn').value; save(); document.querySelectorAll('.unit').forEach(u => u.textContent = cfg.unit); };
+document.querySelectorAll('.unit').forEach(u => u.textContent = cfg.unit);
+
+$('start').onclick = () => {
+  unlockAudio(); $('homeMsg').textContent = '';
+  const cur = progress().current;
+  if ((!cur || formKey(cur.ex)) && !navigator.mediaDevices?.getUserMedia) return $('homeMsg').textContent = 'This browser cannot open the camera. Open the page in Safari or Chrome over https.';
+  openSet();
+};
+$('toHistory').onclick = showHistory;
+$('toProgress').onclick = showProgress;
+document.querySelectorAll('[data-home]').forEach(b => b.onclick = home);
+
+$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+$('rec').onclick = () => { unlockAudio(); endRest(); recording ? stopRecording() : startRecording(); };
+$('liveHome').onclick = home;
+
+$('repsIn').oninput = () => { entry.reps = Math.max(0, Math.round(+$('repsIn').value) || 0); save(); nextLabel(); };
+$('wtIn').oninput = () => { entry.weight = $('wtIn').value === '' ? '' : +$('wtIn').value; entry.unit = cfg.unit; save(); };
+$('next').onclick = () => {
+  unlockAudio();
+  leaveResult();
+  !plan.length ? openSet() : progress().current ? nextSet() : home();
+};
+$('resHome').onclick = () => { leaveResult(); home(); };
+$('discard').onclick = () => { log = log.filter(s => s !== entry); entry = null; save(); openSet(); };
+$('chips').onclick = e => {
+  const k = e.target.closest('[data-k]')?.dataset.k;
+  if (!k) return;
+  an = analyze(frames, k);
+  if (!setEx) entry.ex = an.name;
+  entry.reps = an.reps?.length || 0; entry.score = entry.reps ? an.score : null; save();
+  render();
+};
 $('reps').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { $('playback').currentTime = Math.max(0, t / 1000 - 0.5); $('playback').play(); } };
+
+$('mHome').onclick = home;
+$('mLog').onclick = () => {
+  unlockAudio();
+  const reps = Math.round(+$('mReps').value) || 0;
+  if (!reps) return $('mReps').focus();
+  log.push({ id: Date.now(), day: today(), ex: setEx, reps, weight: $('mWt').value === '' ? '' : +$('mWt').value, unit: cfg.unit, score: null }); save();
+  nextSet();
+};
 
 $('save').onclick = async () => {
   const file = new File([blob], `rep-check.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: blob.type });
@@ -222,7 +519,7 @@ $('save').onclick = async () => {
   Object.assign(document.createElement('a'), { href: videoUrl, download: file.name }).click();
 };
 
-$('again').onclick = async () => { show('live'); await startCamera().catch(() => show('intro')); };
+home();
 </script>
 </body>
 </html>
