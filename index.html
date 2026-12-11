@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rep Check</title>
+<meta name="description" content="Open the camera, hit record, do your set. Every rep gets counted and graded on your phone.">
+<meta name="theme-color" content="#0e0f13">
+<style>
+:root { color-scheme: dark; --bg: #0e0f13; --card: #1a1c24; --line: #2a2d38; --ink: #f2f3f5; --muted: #9a9fab; --good: #7ee081; --warn: #ffc145; --bad: #ff5d5d; --accent: #4cc9f0; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 520px; margin: 0 auto; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 16px; min-height: 100dvh; }
+section { display: flex; flex-direction: column; gap: 16px; }
+[hidden] { display: none !important; }
+h1 { margin: 24px 0 0; font-size: 34px; line-height: 1.1; }
+h2 { margin: 8px 0 0; font-size: 18px; }
+p { margin: 0; color: var(--muted); }
+ul { margin: 0; padding-left: 20px; color: var(--muted); }
+button { font: inherit; font-weight: 600; border: 0; border-radius: 12px; min-height: 54px; padding: 0 20px; background: var(--card); color: var(--ink); cursor: pointer; }
+button:disabled { opacity: .5; cursor: default; }
+button.primary { background: var(--accent); color: #001018; }
+button.rec { background: var(--bad); color: #fff; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+.stage { position: relative; border-radius: 16px; overflow: hidden; background: #000; }
+.stage canvas { display: block; width: 100%; max-height: 72dvh; object-fit: contain; }
+.mirror { transform: scaleX(-1); }
+.count { position: absolute; inset: 0; display: grid; place-items: center; font-size: 120px; font-weight: 800; text-shadow: 0 2px 16px #000; pointer-events: none; }
+.tag { position: absolute; top: 12px; left: 12px; padding: 4px 10px; border-radius: 8px; background: rgba(0,0,0,.6); font-size: 14px; font-weight: 600; }
+.tag.live::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--bad); }
+.row { display: flex; gap: 12px; }
+.row .primary, .row .rec { flex: 1; }
+#video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.score { display: flex; align-items: baseline; gap: 12px; }
+.score b { font-size: 72px; line-height: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); font-size: 14px; }
+.chips button.on { background: var(--ink); color: var(--bg); }
+.item { display: flex; gap: 12px; padding: 12px; border-radius: 12px; background: var(--card); text-align: left; width: 100%; min-height: 0; font-weight: 400; }
+.item i { flex: none; width: 10px; height: 10px; margin-top: 7px; border-radius: 50%; }
+.item b { display: block; }
+.item span { color: var(--muted); }
+.list { display: flex; flex-direction: column; gap: 8px; }
+video.playback { width: 100%; max-height: 60dvh; border-radius: 16px; background: #000; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="intro">
+    <h1>Rep Check</h1>
+    <p>Prop your phone up, hit record, do your set, hit stop. Every rep gets counted and graded.</p>
+    <ul>
+      <li>Side-on to the camera, whole body in frame.</li>
+      <li>Phone still, at hip height.</li>
+      <li>Works for squats, deadlifts, push-ups, curls, overhead press and pull-ups.</li>
+    </ul>
+    <button class="primary" id="open">Open camera</button>
+    <p id="introMsg">Runs on your phone. Your video never leaves it.</p>
+  </section>
+
+  <section id="live" hidden>
+    <div class="stage">
+      <canvas id="cam" width="720" height="1280"></canvas>
+      <div class="count" id="count"></div>
+      <div class="tag" id="tag">Loading AI model…</div>
+    </div>
+    <div class="row">
+      <button id="flip" aria-label="Switch camera">Flip</button>
+      <button class="primary" id="rec" disabled>Record</button>
+    </div>
+  </section>
+
+  <section id="result" hidden>
+    <div class="score"><b id="score"></b><p id="headline"></p></div>
+    <div class="chips" id="chips" aria-label="Exercise"></div>
+    <div class="list" id="fixes"></div>
+    <video class="playback" id="playback" controls playsinline></video>
+    <h2>Reps</h2>
+    <div class="list" id="reps"></div>
+    <div class="row">
+      <button id="save">Save video</button>
+      <button class="primary" id="again">Record again</button>
+    </div>
+  </section>
+  <video id="video" playsinline muted></video>
+</main>
+
+<script type="module">
+import { PoseLandmarker, FilesetResolver, DrawingUtils } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
+import { analyze, EX } from './analyze.js';
+
+const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
+const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
+const COUNTDOWN = 5, MAX_SECS = 90;
+const COLOR = { good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)' };
+const MIME = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder?.isTypeSupported(m)) || '';
+
+const $ = id => document.getElementById(id);
+const show = id => { for (const s of ['intro', 'live', 'result']) $(s).hidden = s !== id; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const video = $('video'), canvas = $('cam'), ctx = canvas.getContext('2d'), draw = new DrawingUtils(ctx);
+
+let landmarker, stream, facing = 'user', recording = false, recStart = 0, frames = [];
+let recorder, chunks = [], blob, videoUrl, wake, audio, lastTime = -1, looping = false;
+
+// Start downloading the model (~9 MB, cached after) as soon as the page opens.
+const ready = (async () => {
+  const files = await FilesetResolver.forVisionTasks(WASM);
+  const opts = delegate => ({ baseOptions: { modelAssetPath: MODEL, delegate }, runningMode: 'VIDEO', numPoses: 1 });
+  try { landmarker = await PoseLandmarker.createFromOptions(files, opts('GPU')); }
+  catch { landmarker = await PoseLandmarker.createFromOptions(files, opts('CPU')); }
+})();
+ready.then(() => { $('rec').disabled = false; $('tag').textContent = 'Step into frame'; })
+  .catch(() => { $('tag').textContent = 'AI model failed to load. Check your connection and reload.'; });
+
+function beep(freq, secs = 0.12) {
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = freq; g.gain.value = 0.25;
+  o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + secs);
+}
+
+async function startCamera() {
+  stream?.getTracks().forEach(t => t.stop());
+  stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
+  video.srcObject = stream;
+  await video.play();
+  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+  canvas.classList.toggle('mirror', facing === 'user'); // display only; recording stays unmirrored
+  if (!looping) { looping = true; requestAnimationFrame(loop); }
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (video.readyState < 2 || video.currentTime === lastTime) return;
+  lastTime = video.currentTime;
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  if (!landmarker) return;
+  const now = performance.now();
+  const lm = landmarker.detectForVideo(video, now).landmarks[0];
+  if (lm) {
+    draw.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: '#4cc9f0', lineWidth: 4 });
+    draw.drawLandmarks(lm, { color: '#fff', fillColor: '#fff', radius: 3, lineWidth: 0 });
+    if (recording) frames.push({ t: now - recStart, lm: lm.map(p => ({ x: p.x * canvas.width, y: p.y * canvas.height, v: p.visibility })) });
+  }
+  if (recording) {
+    const s = (now - recStart) / 1000;
+    $('tag').textContent = `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+    if (s > MAX_SECS) stopRecording();
+  } else {
+    $('tag').textContent = lm ? 'Ready' : 'Step into frame';
+  }
+}
+
+$('open').onclick = async () => {
+  if (!navigator.mediaDevices?.getUserMedia) { $('introMsg').textContent = 'This browser cannot open the camera. Open the page in Safari or Chrome over https.'; return; }
+  try { await startCamera(); show('live'); }
+  catch { $('introMsg').textContent = 'Camera blocked. Allow camera access in your browser settings, then try again.'; }
+};
+
+$('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
+
+$('rec').onclick = async () => {
+  if (recording) return stopRecording();
+  audio ||= new AudioContext(); audio.resume(); // must start inside the tap on iOS
+  $('rec').disabled = $('flip').disabled = true;
+  navigator.wakeLock?.request('screen').then(w => wake = w, () => {}); // keep screen on; never block the countdown
+  for (let i = COUNTDOWN; i > 0; i--) { $('count').textContent = i; beep(660); await sleep(1000); }
+  $('count').textContent = ''; beep(990, 0.35);
+  frames = []; chunks = [];
+  recorder = new MediaRecorder(canvas.captureStream(30), MIME ? { mimeType: MIME } : {});
+  recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+  recorder.start(1000);
+  recStart = performance.now(); recording = true;
+  $('tag').classList.add('live');
+  Object.assign($('rec'), { disabled: false, textContent: 'Stop', className: 'rec' });
+};
+
+async function stopRecording() {
+  if (!recording) return;
+  recording = false; beep(440, 0.25); wake?.release();
+  $('tag').classList.remove('live');
+  Object.assign($('rec'), { textContent: 'Record', className: 'primary' });
+  $('flip').disabled = false;
+  await new Promise(r => { recorder.onstop = r; recorder.stop(); });
+  stream.getTracks().forEach(t => t.stop()); // camera off while reading results
+  blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
+  if (videoUrl) URL.revokeObjectURL(videoUrl);
+  $('playback').src = videoUrl = URL.createObjectURL(blob);
+  render(analyze(frames));
+  show('result');
+  scrollTo(0, 0);
+}
+
+function render(r) {
+  $('chips').innerHTML = Object.entries(EX).map(([k, e]) => `<button data-k="${k}" class="${k === r.exercise ? 'on' : ''}">${e.name}</button>`).join('');
+  $('reps').innerHTML = '';
+  if (r.error) { $('score').textContent = '–'; $('headline').textContent = r.error; $('fixes').innerHTML = ''; return; }
+  const n = r.reps.length;
+  $('score').textContent = n ? r.score : '–';
+  $('score').style.color = !n ? '' : r.score >= 85 ? COLOR.good : r.score >= 65 ? COLOR.warn : COLOR.bad;
+  $('headline').textContent = n ? `${r.name} · ${n} rep${n > 1 ? 's' : ''}` : `${r.name} · no full reps found. Film side-on and do full reps.`;
+  $('fixes').innerHTML = !n ? '' : r.fixes.length
+    ? '<h2>Fix first</h2>' + r.fixes.slice(0, 3).map(f => `<div class="item"><i style="background:${COLOR[f.bad ? 'bad' : 'warn']}"></i><div><b>${f.label}</b><span>${f.cue}. On ${f.count} of ${n} reps.</span></div></div>`).join('')
+    : '<div class="item"><i style="background:var(--good)"></i><div><b>Clean set</b><span>Every check passed on every rep.</span></div></div>';
+  $('reps').innerHTML = r.reps.map((rep, i) => {
+    const flags = rep.checks.filter(c => c.status !== 'good');
+    const worst = flags.some(c => c.status === 'bad') ? 'bad' : flags.length ? 'warn' : 'good';
+    return `<button class="item" data-t="${rep.t}"><i style="background:${COLOR[worst]}"></i><div><b>Rep ${i + 1} · ${rep.score}</b><span>${flags.map(c => c.cue).join('. ') || 'All good'}</span></div></button>`;
+  }).join('');
+}
+
+$('chips').onclick = e => { const k = e.target.closest('[data-k]')?.dataset.k; if (k) render(analyze(frames, k)); };
+$('reps').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { $('playback').currentTime = Math.max(0, t / 1000 - 0.5); $('playback').play(); } };
+
+$('save').onclick = async () => {
+  const file = new File([blob], `rep-check.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: blob.type });
+  if (navigator.canShare?.({ files: [file] })) {
+    try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  Object.assign(document.createElement('a'), { href: videoUrl, download: file.name }).click();
+};
+
+$('again').onclick = async () => { show('live'); await startCamera().catch(() => show('intro')); };
+</script>
+</body>
+</html>
