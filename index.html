@@ -30,6 +30,7 @@ button.rec { background: var(--bad); color: #fff; }
 .tag.live::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--bad); }
 .row { display: flex; gap: 12px; }
 .row .primary, .row .rec { flex: 1; }
+.settings { display: grid; grid-template-columns: 1fr 1fr; } /* 3 inputs don't fit one row at 390 px */
 #video, #playback { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .score { display: flex; align-items: baseline; gap: 12px; }
 .score b { font-size: 72px; line-height: 1; }
@@ -81,9 +82,10 @@ body.resting main { padding-bottom: 200px; }
       <button id="add">Add</button>
     </div>
     <div class="list" id="sugg"></div>
-    <div class="row">
+    <div class="row settings">
       <label>Rest between sets (s)<input id="restIn" type="number" min="0" max="600" step="15" inputmode="numeric"></label>
       <label>Weight unit<select id="unitIn"><option>kg</option><option>lb</option></select></label>
+      <label>Your height (cm)<input id="htIn" type="number" min="120" max="230" inputmode="numeric" placeholder="optional"></label>
     </div>
     <button class="primary" id="start">Open camera</button>
     <p id="homeMsg" class="small"></p>
@@ -183,13 +185,13 @@ body.resting main { padding-bottom: 200px; }
 <script type="module">
 import { PoseLandmarker, FilesetResolver, DrawingUtils } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
 import { analyze, EX } from './analyze.js';
-import { drawFrame } from './panel.js';
+import { drawFrame, W, H } from './panel.js';
 import { today, planProgress, lastWeight, byDay, trend, formKey } from './store.js';
 
 const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/1/pose_landmarker_full.task';
 const DB = 'https://cdn.jsdelivr.net/gh/yuhonas/free-exercise-db@1932bd844ae839ec2d9bcdc95be43f49636ee0d4/'; // public domain, 880 exercises
-const COUNTDOWN = 5, MAX_SECS = 90;
+const COUNTDOWN = 3, MAX_SECS = 90;
 const COLOR = { good: 'var(--good)', warn: 'var(--warn)', bad: 'var(--bad)' };
 const MIME = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(m => window.MediaRecorder?.isTypeSupported(m)) || '';
 const SECTIONS = ['home', 'live', 'result', 'manual', 'history', 'progress'];
@@ -210,6 +212,7 @@ const progress = () => planProgress(plan, log.filter(s => s.reps > 0 && s.ex), t
 
 let landmarker, stream, facing = 'user', recording = false, recStart = 0, frames = [];
 let recorder, chunks = [], blob, videoUrl, wake, audio, lastTime = -1, looping = false;
+let counting = false, seen = 0, goal = 0, liveReps = 0, checked = 0, stopTimer, liveAn; // auto start/stop: person in view since, target reps, last analysis time and result
 let entry = null, an = null, setEx = null; // set being reviewed, its analysis, and the planned exercise name (null = free recording)
 let db = new Map();
 
@@ -220,7 +223,7 @@ const ready = (async () => {
   try { landmarker = await PoseLandmarker.createFromOptions(files, opts('GPU')); }
   catch { landmarker = await PoseLandmarker.createFromOptions(files, opts('CPU')); }
 })();
-ready.then(() => { $('rec').disabled = recording; $('tag').textContent = 'Step into frame'; })
+ready.then(() => { $('rec').disabled = recording; $('tag').textContent = 'Step into frame. Recording starts when you\'re in view.'; })
   .catch(() => { $('tag').textContent = 'AI model failed to load. Check your connection and reload.'; });
 
 fetch(DB + 'dist/exercises.json').then(r => r.json()).then(a => {
@@ -243,9 +246,7 @@ async function startCamera() {
   stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing, width: { ideal: 1280 }, height: { ideal: 720 } } });
   video.srcObject = stream;
   await video.play();
-  canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-  canvas.classList.toggle('mirror', facing === 'user'); // display only; recording stays unmirrored
-  keepAwake();
+  keepAwake(); seen = 0;
   if (!looping) { looping = true; requestAnimationFrame(loop); }
 }
 const stopCamera = () => { stream?.getTracks().forEach(t => t.stop()); stream = null; };
@@ -254,26 +255,43 @@ function loop() {
   requestAnimationFrame(loop);
   if (!stream || video.readyState < 2 || video.currentTime === lastTime) return;
   lastTime = video.currentTime;
-  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-  if (!landmarker) return;
-  const now = performance.now();
-  const lm = landmarker.detectForVideo(video, now).landmarks[0];
-  if (lm) {
-    draw.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: '#4cc9f0', lineWidth: 4 });
-    draw.drawLandmarks(lm, { color: '#fff', fillColor: '#fff', radius: 3, lineWidth: 0 });
-    if (recording) frames.push({ t: now - recStart, lm: lm.map(p => ({ x: p.x * canvas.width, y: p.y * canvas.height, v: p.visibility })) });
+  const now = performance.now(), vw = video.videoWidth, vh = video.videoHeight;
+  const lm = landmarker?.detectForVideo(video, now).landmarks[0];
+  if (lm && recording) frames.push({ t: now - recStart, lm: lm.map(p => ({ x: p.x * vw, y: p.y * vh, v: p.visibility })) });
+  // ponytail: re-analyses the whole set 4x a second, ~23 ms on a laptop at the 90 s cap (more on a phone); analyse only the tail if it stutters.
+  if (recording && now - checked > 250) {
+    checked = now;
+    liveAn = analyze(frames, setEx ? formKey(setEx) : undefined, cfg.height || undefined);
+    liveReps = liveAn.reps?.filter(r => r.end < liveAn.S.t.length - 1).length || 0; // finished reps only
+    if (goal && liveReps >= goal) stopTimer ??= setTimeout(stopRecording, 1000); // graded planned set: stop 1 s after the last target rep
   }
+  // Recording with a readable set: the stat panel, as on the result video. Otherwise camera + skeleton to frame yourself.
+  const panel = recording && liveAn && !liveAn.error, w = panel ? W : vw, h = panel ? H : vh;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  canvas.classList.toggle('mirror', facing === 'user' && !panel); // display only, recording stays unmirrored; panel text must read
+  if (panel) drawFrame(ctx, video, liveAn, now - recStart);
+  else {
+    ctx.drawImage(video, 0, 0, w, h);
+    if (lm) {
+      draw.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color: '#4cc9f0', lineWidth: 4 });
+      draw.drawLandmarks(lm, { color: '#fff', fillColor: '#fff', radius: 3, lineWidth: 0 });
+    }
+  }
+  if (!landmarker) return;
   if (recording) {
     const s = (now - recStart) / 1000;
-    $('tag').textContent = mmss(s);
+    $('tag').textContent = mmss(s) + (goal ? ` · ${liveReps} of ${goal} reps` : '');
     if (s > MAX_SECS) stopRecording();
-  } else {
-    $('tag').textContent = lm ? 'Ready' : 'Step into frame';
+  } else if (!counting) { // waiting: start once someone has been in view for 1 s
+    seen = lm ? seen || now : 0;
+    $('tag').textContent = lm ? 'Ready' : 'Step into frame. Recording starts when you\'re in view.';
+    if (seen && now - seen >= 1000) startRecording();
   }
 }
 
 // ---- Screens ----
 function home() {
+  if (recording) { recording = false; recorder.ondataavailable = recorder.onstop = null; recorder.stop(); frames = []; chunks = []; recIdle(); } // cancelled set: nothing logged
   endRest(); stopCamera(); wake?.release();
   const p = progress();
   $('plan').innerHTML = p.items.map((it, i) => `<div class="item plan"><div class="grow"><b>${esc(it.ex)}</b><span class="small">${it.done}/${it.sets} done · ${formKey(it.ex) ? 'form check' : 'log only'}</span></div>
@@ -282,7 +300,7 @@ function home() {
   $('planSum').textContent = !plan.length ? 'No routine yet. Add exercises below, or just open the camera and record.'
     : p.current ? `${p.setsDone} of ${p.setsTotal} sets done today.` : `All ${p.setsTotal} sets done today. Nice.`;
   $('start').textContent = p.current ? `Start: ${p.current.ex}, set ${p.current.done + 1} of ${p.current.sets}` : 'Open camera';
-  $('restIn').value = cfg.rest; $('unitIn').value = cfg.unit;
+  $('restIn').value = cfg.rest; $('unitIn').value = cfg.unit; $('htIn').value = cfg.height || '';
   show('home');
 }
 
@@ -291,6 +309,7 @@ async function openSet() {
   const cur = progress().current;
   setEx = cur?.ex ?? null;
   if (cur && !formKey(cur.ex)) return showManual(cur);
+  goal = cur?.reps || 0;
   $('target').textContent = cur ? `${cur.ex} · set ${cur.done + 1} of ${cur.sets} · ${cur.reps} reps` : 'Free recording. The exercise is detected for you.';
   show('live');
   try { await startCamera(); return true; }
@@ -304,7 +323,7 @@ function showManual(cur) {
   $('mImg').hidden = !e?.images?.length;
   if (e?.images?.length) $('mImg').src = DB + 'exercises/' + e.images[0];
   $('mHow').innerHTML = (e?.instructions || ['No instructions for this one.']).map(t => `<li>${esc(t)}</li>`).join('');
-  $('mReps').value = cur.reps; $('mWt').value = lastWeight(log, cur.ex);
+  $('mReps').value = cur.reps; $('mWt').value = lastWeight(log, cur.ex); $('mLog').disabled = false;
   show('manual');
 }
 
@@ -330,50 +349,52 @@ $('restMinus').onclick = () => { restEnd -= 15000; };
 $('restPlus').onclick = () => { restEnd += 15000; };
 $('restSkip').onclick = () => { restEnd = Math.min(restEnd, Date.now() + 3000); }; // still 3 beeps to get in position
 
-// After a set: rest, then the next one starts by itself.
-async function nextSet() {
+// Next tap or rest over: open the next set (the camera records by itself once you're in view), or finish.
+function nextSet() {
+  endRest(); leaveResult();
   const cur = progress().current;
-  if (!cur) return home();
-  const live = await openSet();
-  if (formKey(cur.ex) && !live) return; // camera failed, already back home
-  if (!cfg.rest) return live && startRecording();
-  startRest(live ? () => startRecording(0) : () => beep(990, 0.35));
+  if (!cur) return plan.length ? home() : openSet();
+  openSet();
+  if (!formKey(cur.ex)) beep(990, 0.35);
 }
 
 // ---- Recording ----
-async function startRecording(countdown = COUNTDOWN) {
-  if (recording || !stream) return;
+async function startRecording() {
+  const s = stream;
+  if (recording || counting || !s) return;
+  counting = true;
   await ready;
-  $('rec').disabled = $('flip').disabled = $('liveHome').disabled = true;
-  for (let i = countdown; i > 0; i--) { $('count').textContent = i; beep(660); await sleep(1000); }
-  if (!stream) return; // left the screen during the countdown
-  $('count').textContent = ''; beep(990, 0.35);
-  frames = []; chunks = [];
-  recorder = new MediaRecorder(canvas.captureStream(30), MIME ? { mimeType: MIME } : {});
+  $('rec').disabled = $('flip').disabled = true;
+  for (let i = COUNTDOWN; i > 0 && stream === s; i--) { $('count').textContent = i; beep(660); await sleep(1000); }
+  counting = false; $('count').textContent = ''; $('rec').disabled = false;
+  if (stream !== s) return $('flip').disabled = false; // left the screen (Home) during the countdown
+  beep(990, 0.35);
+  frames = []; chunks = []; liveReps = 0; liveAn = null; checked = performance.now(); clearTimeout(stopTimer); stopTimer = null;
+  recorder = new MediaRecorder(s, MIME ? { mimeType: MIME } : {}); // clean camera feed; panel and coach lines are drawn at playback/export
   recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
   recorder.start(1000);
   recStart = performance.now(); recording = true;
   $('tag').classList.add('live');
-  Object.assign($('rec'), { disabled: false, textContent: 'Stop', className: 'rec' });
+  Object.assign($('rec'), { textContent: 'Stop', className: 'rec' });
 }
+function recIdle() { $('tag').classList.remove('live'); Object.assign($('rec'), { textContent: 'Record', className: 'primary' }); $('flip').disabled = false; }
 
 async function stopRecording() {
   if (!recording) return;
-  recording = false; beep(440, 0.25);
-  $('tag').classList.remove('live');
-  Object.assign($('rec'), { textContent: 'Record', className: 'primary' });
-  $('flip').disabled = $('liveHome').disabled = false;
+  recording = false; beep(440, 0.25); recIdle();
   await new Promise(r => { recorder.onstop = r; recorder.stop(); });
   stopCamera(); // camera off while reading results
   blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   $('playback').src = videoUrl = URL.createObjectURL(blob);
-  an = analyze(frames, setEx ? formKey(setEx) : undefined); exported = null;
+  an = analyze(frames, setEx ? formKey(setEx) : undefined, cfg.height || undefined); exported = null;
   const ex = setEx ?? (an.error ? '' : an.name);
   entry = { id: Date.now(), day: today(), ex, reps: an.reps?.length || 0, weight: lastWeight(log, ex), unit: cfg.unit, score: an.reps?.length ? an.score : null };
   log.push(entry); save();
   render();
   show('result');
+  // ponytail: rest end doesn't wait for a Save video render in progress; it just skips the auto-advance, tap Next after.
+  if (cfg.rest && entry.reps && progress().current) startRest(() => exporting || nextSet()); // 0 reps: probably re-filming, no rest
 }
 
 // Sets with no reps or no exercise are not kept.
@@ -408,7 +429,7 @@ function render() {
 
 function nextLabel() {
   const after = progress().current;
-  $('next').textContent = after ? `Next: ${after.ex}${cfg.rest ? ` (after ${cfg.rest} s rest)` : ''}` : plan.length ? 'Finish workout' : 'Record again';
+  $('next').textContent = after ? `Next: ${after.ex}` : plan.length ? 'Finish workout' : 'Record again';
 }
 
 // ---- History ----
@@ -486,6 +507,7 @@ $('sugg').onclick = e => { const n = e.target.closest('[data-s]')?.dataset.s; if
 $('plan').onchange = e => { const { i, f } = e.target.dataset; if (f) { plan[i][f] = Math.max(1, Math.round(+e.target.value) || 1); save(); home(); } };
 $('plan').onclick = e => { const i = e.target.closest('[data-del]')?.dataset.del; if (i != null) { plan.splice(i, 1); save(); home(); } };
 $('restIn').onchange = () => { cfg.rest = Math.max(0, Math.round(+$('restIn').value) || 0); save(); };
+$('htIn').onchange = () => { const v = Math.round(+$('htIn').value); cfg.height = v >= 120 && v <= 230 ? v : ''; $('htIn').value = cfg.height; save(); }; // out of range clears it
 $('unitIn').onchange = () => { cfg.unit = $('unitIn').value; save(); document.querySelectorAll('.unit').forEach(u => u.textContent = cfg.unit); };
 document.querySelectorAll('.unit').forEach(u => u.textContent = cfg.unit);
 
@@ -500,22 +522,18 @@ $('toProgress').onclick = showProgress;
 document.querySelectorAll('[data-home]').forEach(b => b.onclick = home);
 
 $('flip').onclick = () => { facing = facing === 'user' ? 'environment' : 'user'; startCamera(); };
-$('rec').onclick = () => { unlockAudio(); endRest(); recording ? stopRecording() : startRecording(); };
+$('rec').onclick = () => { unlockAudio(); recording ? stopRecording() : startRecording(); };
 $('liveHome').onclick = home;
 
 $('repsIn').oninput = () => { entry.reps = Math.max(0, Math.round(+$('repsIn').value) || 0); save(); nextLabel(); };
 $('wtIn').oninput = () => { entry.weight = $('wtIn').value === '' ? '' : +$('wtIn').value; entry.unit = cfg.unit; save(); };
-$('next').onclick = () => {
-  unlockAudio();
-  leaveResult();
-  !plan.length ? openSet() : progress().current ? nextSet() : home();
-};
+$('next').onclick = () => { unlockAudio(); nextSet(); };
 $('resHome').onclick = () => { leaveResult(); home(); };
-$('discard').onclick = () => { log = log.filter(s => s !== entry); entry = null; save(); openSet(); };
+$('discard').onclick = () => { endRest(); log = log.filter(s => s !== entry); entry = null; save(); openSet(); };
 $('chips').onclick = e => {
   const k = e.target.closest('[data-k]')?.dataset.k;
   if (!k) return;
-  an = analyze(frames, k); exported = null;
+  an = analyze(frames, k, cfg.height || undefined); exported = null;
   if (!setEx) entry.ex = an.name;
   entry.reps = an.reps?.length || 0; entry.score = entry.reps ? an.score : null; save();
   render();
@@ -528,7 +546,7 @@ $('mLog').onclick = () => {
   const reps = Math.round(+$('mReps').value) || 0;
   if (!reps) return $('mReps').focus();
   log.push({ id: Date.now(), day: today(), ex: setEx, reps, weight: $('mWt').value === '' ? '' : +$('mWt').value, unit: cfg.unit, score: null }); save();
-  nextSet();
+  if (cfg.rest && progress().current) { $('mLog').disabled = true; startRest(nextSet); } else nextSet(); // disabled so a second tap can't log twice
 };
 
 // ---- Graded playback: the hidden <video> drives the canvas with the stat panel ----

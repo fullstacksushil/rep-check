@@ -16,13 +16,49 @@ const smooth = (a, k = 2) => a.map((_, i) => {
 
 // Left-side landmark ids; the right side is id + 1.
 const SH = 11, EL = 13, WR = 15, HIP = 23, KN = 25, AN = 27, NOSE = 0;
+const JOINTS = ['nose', 'sh', 'el', 'wr', 'hip', 'kn', 'an'];
+const JOINT_NAME = { sh: 'Shoulder', el: 'Elbow', wr: 'Hands', hip: 'Hips', kn: 'Knee', an: 'Ankle' };
+// What carries the load (its path is the bar path / travel), and the joint that holds still for lining up the ghost:
+// feet stay planted in squat, deadlift and push-up, hands stay on the bar in a pull-up, hips stay put in curl and press.
+const ANGLE_JOINT = { knee: 'kn', hip: 'hip', elbow: 'el', torso: 'sh', upperArm: 'el', body: 'hip' };
+const TRACK = { squat: 'wr', deadlift: 'wr', press: 'wr', curl: 'wr', pushup: 'hip', pullup: 'hip' };
+const ANCHOR = { squat: 'an', deadlift: 'an', pushup: 'an', pullup: 'wr', curl: 'hip', press: 'hip' };
+
+// The reference rep's pose for frame i of rep r: ref.start..end is time-warped onto r.start..end,
+// then shifted so the anchor joint sits on the user's. Same person and camera, so no scaling.
+// Returns j (the reference frame used) and pts (joint -> {x, y}).
+export function ghostAt(P, t, ref, r, i, anchor) {
+  const f = (t[i] - t[r.start]) / ((t[r.end] - t[r.start]) || 1), tt = t[ref.start] + f * (t[ref.end] - t[ref.start]);
+  let j = ref.start; while (j < ref.end && t[j + 1] <= tt) j++; // ponytail: nearest frame at or before, no interpolation; fine at 30 fps
+  const dx = P[anchor].x[i] - P[anchor].x[j], dy = P[anchor].y[i] - P[anchor].y[j];
+  return { j, pts: Object.fromEntries(Object.keys(JOINT_NAME).map(k => [k, { x: P[k].x[j] + dx, y: P[k].y[j] + dy }])) };
+}
+
+// Where rep r strays furthest from the reference: the frame and joint with the biggest pixel distance to the ghost.
+// Label in cm when there is a scale, else as the biggest live-angle difference at that frame (px mean nothing to a lifter).
+export function biggestGap(P, S, ref, r, anchor, live, cmPerPx) {
+  let best = { px: -1 };
+  for (let i = r.start; i <= r.end; i++) {
+    const { j, pts } = ghostAt(P, S.t, ref, r, i, anchor);
+    for (const k in pts) { const px = Math.hypot(P[k].x[i] - pts[k].x, P[k].y[i] - pts[k].y); if (px > best.px) best = { i, j, joint: k, px }; }
+  }
+  if (cmPerPx) {
+    const cm = Math.round(best.px * cmPerPx);
+    return cm < 3 ? null : { i: best.i, joint: best.joint, label: `${JOINT_NAME[best.joint]} ${cm} cm off` };
+  }
+  const [key, name] = live.reduce((a, b) => Math.abs(S[b[0]][best.i] - S[b[0]][best.j]) > Math.abs(S[a[0]][best.i] - S[a[0]][best.j]) ? b : a);
+  const off = Math.round(Math.abs(S[key][best.i] - S[key][best.j])); // circle the joint the label names, not the px winner
+  return off < 5 ? null : { i: best.i, joint: ANGLE_JOINT[key], label: `${name.replace(" from vertical", "")} ${off}° off` }; // ponytail: under 5° / 3 cm is noise, no marker
+}
 
 function series(frames) {
   const vis = o => frames.reduce((s, f) => s + [SH, EL, WR, HIP, KN, AN].reduce((t, i) => t + (f.lm[i + o].v ?? 1), 0), 0);
   const o = vis(1) > vis(0) ? 1 : 0; // use the side facing the camera
   const S = { t: [], knee: [], hip: [], elbow: [], torso: [], upperArm: [], body: [], shY: [], wrY: [], wristUp: [], chinGap: [] };
+  const P = Object.fromEntries(JOINTS.map(k => [k, { x: [], y: [] }])); // chosen side's joints in video px, for drawing
   for (const { t, lm } of frames) {
     const [sh, el, wr, hp, kn, an] = [SH, EL, WR, HIP, KN, AN].map(i => lm[i + o]), nose = lm[NOSE];
+    [nose, sh, el, wr, hp, kn, an].forEach((p, j) => { P[JOINTS[j]].x.push(p.x); P[JOINTS[j]].y.push(p.y); });
     const torsoLen = Math.hypot(sh.x - hp.x, sh.y - hp.y) || 1;
     S.t.push(t);
     S.knee.push(angle(hp, kn, an));
@@ -37,7 +73,8 @@ function series(frames) {
     S.chinGap.push((nose.y - wr.y) / torsoLen); // < 0 means chin above the hands
   }
   for (const k of Object.keys(S)) if (k !== 't' && k !== 'wristUp') S[k] = smooth(S[k]);
-  return { S, side: o ? 'right' : 'left' };
+  for (const k of JOINTS) { P[k].x = smooth(P[k].x); P[k].y = smooth(P[k].y); }
+  return { S, P, side: o ? 'right' : 'left' };
 }
 
 // Guess the exercise from which joints move.
@@ -154,10 +191,10 @@ export const EX = {
   } },
 };
 
-export function analyze(frames, force) {
+export function analyze(frames, force, heightCm) {
   frames = frames.filter(f => Math.max(f.lm[SH].v, f.lm[SH + 1].v) > 0.5 && Math.max(f.lm[HIP].v, f.lm[HIP + 1].v) > 0.5);
   if (frames.length < 15) return { error: 'No person found. Keep your whole body in frame.' };
-  const { S, side } = series(frames);
+  const { S, P, side } = series(frames);
   const key = force || classify(S);
   if (!key) return { error: 'Could not tell which exercise this is. Pick it below.' };
   const ex = EX[key], pad = 15, n = S.t.length;
@@ -179,6 +216,24 @@ export function analyze(frames, force) {
         toWork: (S.t[peakI] - S.t[r.start]) / 1000, back: (S.t[r.end] - S.t[peakI]) / 1000,
       };
     });
+  // Real distances. ponytail: nose-to-ankle is about 0.88 of height (rough body ratio, side view, upright or plank);
+  // a camera tilt or a far-off lens skews it. Measured at the rest end of each rep, where the body is longest.
+  const tr = TRACK[key], ends = reps.flatMap(r => [r.start, r.end]);
+  const body = ends.length && pct(ends.map(i => Math.hypot(P.nose.x[i] - P.an.x[i], P.nose.y[i] - P.an.y[i])), 50);
+  const cmPerPx = heightCm > 0 && body ? heightCm * 0.88 / body : undefined;
+  if (cmPerPx) {
+    const y = P[tr].y, vy = smooth(y.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); return (y[b] - y[a]) / (((S.t[b] - S.t[a]) / 1000) || 1); }));
+    for (const r of reps) {
+      const ys = y.slice(r.start, r.end + 1);
+      r.travelCm = (Math.max(...ys) - Math.min(...ys)) * cmPerPx;
+      const [a, b] = y[r.peakI] < y[r.start] ? [r.start, r.peakI] : [r.peakI, r.end]; // the half where the load rises
+      r.upCms = (y[a] - y[b]) * cmPerPx / (((S.t[b] - S.t[a]) / 1000) || 1);
+      r.peakCms = Math.max(...vy.slice(r.start, r.end + 1).map(Math.abs)) * cmPerPx;
+    }
+  }
+  // Ghost rep: the best score is the reference (ties: earliest, since reduce keeps the first).
+  const ref = reps.reduce((b, r, k) => r.score > reps[b].score ? k : b, 0);
+  if (reps.length > 1) reps.forEach((r, k) => { if (k !== ref) r.gap = biggestGap(P, S, reps[ref], r, ANCHOR[key], ex.live, cmPerPx); });
   const fixes = {};
   for (const r of reps) for (const c of r.checks) if (c.status !== 'good') {
     const f = fixes[c.label] ||= { label: c.label, count: 0, bad: 0, cue: c.cue };
@@ -186,7 +241,8 @@ export function analyze(frames, force) {
     if (c.status === 'bad') { f.bad++; f.cue = c.cue; }
   }
   return {
-    exercise: key, name: ex.name, side, reps, S, speed,
+    exercise: key, name: ex.name, side, reps, S, speed, P, ref, anchor: ANCHOR[key], track: tr, cmPerPx,
+    speedLossPct: cmPerPx && reps.length > 1 ? (1 - reps.at(-1).peakCms / reps[0].peakCms) * 100 : undefined,
     cx: pct(frames.map(f => (f.lm[HIP].x + f.lm[HIP + 1].x) / 2), 50), // where the person stands, for framing the export
     score: reps.length ? Math.round(reps.reduce((s, r) => s + r.score, 0) / reps.length) : 0,
     fixes: Object.values(fixes).sort((a, b) => b.bad - a.bad || b.count - a.count),

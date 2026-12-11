@@ -1,6 +1,6 @@
 // Graded video frame: the clip (person framed left) + a stat panel on the right, 1080×1920.
 // stateAt() is pure so node can test it; drawFrame() only paints.
-import { EX } from './analyze.js';
+import { EX, ghostAt } from './analyze.js';
 
 export const W = 1080, H = 1920;
 const PX = 632, PY = 24, PW = 424, PH = H - 48, PAD = 28; // panel box
@@ -26,14 +26,17 @@ export function drawFrame(ctx, video, an, tMs) {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   // Cover-fit the clip, slid so the person sits in the free space left of the panel.
   const vw = video.videoWidth, vh = video.videoHeight;
+  let T;
   if (vw) {
     const sc = Math.max(W / vw, H / vh), dw = vw * sc, dh = vh * sc;
     const cx = an?.cx ?? vw / 2;
-    const dx = Math.min(0, Math.max(W - dw, PX / 2 - cx * sc));
-    ctx.drawImage(video, dx, (H - dh) / 2, dw, dh);
+    const dx = Math.min(0, Math.max(W - dw, PX / 2 - cx * sc)), dy = (H - dh) / 2;
+    ctx.drawImage(video, dx, dy, dw, dh);
+    T = p => ({ x: dx + p.x * sc, y: dy + p.y * sc }); // video px -> canvas
   }
   if (!an || an.error) return;
   const ex = EX[an.exercise], st = stateAt(an, tMs), { S, reps } = an;
+  if (T && an.P) coach(ctx, an, st, T);
   const n = reps.length, rep = reps[st.rep], last = reps[st.done - 1];
 
   ctx.fillStyle = 'rgba(10,11,15,.78)'; round(ctx, PX, PY, PW, PH, 28); ctx.fill();
@@ -90,12 +93,18 @@ export function drawFrame(ctx, video, an, tMs) {
   if (rep) {
     const shown = reps.indexOf(rep), r1 = reps[0];
     section(ctx, `Rep ${shown + 1} numbers`, x, y); y += 40;
+    const pk = r => r.peakCms ?? r.peakSpeed;
     const rows = [
       [`${ex.phases[1]} time`, `${rep.toWork.toFixed(1)} s`],
       [`${ex.phases[3]} time`, `${rep.back.toFixed(1)} s`],
-      ['Peak speed', `${Math.round(rep.peakSpeed)}°/s`],
-      [`${ex.live[0][1]} at ${ex.phases[2]}`, `${Math.round(rep.peak)}°`],
-      ...(shown ? [['Peak speed vs rep 1', `${rep.peakSpeed >= r1.peakSpeed ? '+' : ''}${Math.round((rep.peakSpeed / r1.peakSpeed - 1) * 100)}%`]] : []),
+      ...(rep.travelCm != null ? [
+        [an.track === 'wr' ? 'Bar travel' : 'Hip travel', `${Math.round(rep.travelCm)} cm`],
+        ['Avg up speed', `${(rep.upCms / 100).toFixed(2)} m/s`],
+      ] : [
+        ['Peak speed', `${Math.round(rep.peakSpeed)}°/s`],
+        [`${ex.live[0][1]} at ${ex.phases[2]}`, `${Math.round(rep.peak)}°`],
+      ]),
+      ...(shown ? [['Peak speed vs rep 1', `${pk(rep) >= pk(r1) ? '+' : ''}${Math.round((pk(rep) / pk(r1) - 1) * 100)}%`]] : []),
     ];
     for (const [k, val] of rows) { kv(ctx, k, val, x, y, w); y += 38; }
     y += 18;
@@ -125,6 +134,54 @@ export function drawFrame(ctx, video, an, tMs) {
   const by = PY + PH - 112;
   ctx.fillStyle = bg; round(ctx, x - 8, by, w + 16, 88, 18); ctx.fill();
   wrap(ctx, cue, x + 10, by + 15, w - 20, font(26, 700), last ? '#0e0f13' : C.ink, 2);
+}
+
+// Coach lines on the video, analyzed side only: ghost of the best rep, bar path, limbs, joints, angle labels, biggest gap.
+const LIMBS = [['sh', 'el', 'wr'], ['sh', 'hip', 'kn', 'an']];
+const LABEL_AT = { knee: ['kn', 'hip', 'an'], hip: ['hip', 'sh', 'kn'], elbow: ['el', 'sh', 'wr'] }; // live angle -> joint and its two neighbours
+function coach(ctx, an, st, T) {
+  const { P, S, reps } = an, i = st.i, r = reps[st.ri], ex = EX[an.exercise];
+  const at = (k, j = i) => T({ x: P[k].x[j], y: P[k].y[j] });
+  const col = !r ? '#fff' : C[r.checks.some(c => c.status === 'bad') ? 'bad' : r.checks.some(c => c.status === 'warn') ? 'warn' : 'good'];
+  const lines = (pt, color, w) => {
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.lineCap = ctx.lineJoin = 'round';
+    for (const l of LIMBS) { ctx.beginPath(); l.forEach((k, n) => { const p = pt(k); n ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }); ctx.stroke(); }
+  };
+  ctx.save();
+  if (r && st.ri !== an.ref && reps.length > 1) { // ghost: see-through, thinner, under the user's lines
+    const g = ghostAt(P, S.t, reps[an.ref], r, i, an.anchor);
+    ctx.globalAlpha = 0.4; lines(k => T(g.pts[k]), '#fff', 5); ctx.globalAlpha = 1;
+  }
+  if (r && an.track === 'wr' && i > r.start) { // bar path so far this rep
+    ctx.setLineDash([0, 14]); ctx.strokeStyle = C.accent; ctx.lineWidth = 7; ctx.lineCap = 'round'; ctx.beginPath();
+    for (let j = r.start; j <= i; j++) { const p = at('wr', j); j === r.start ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  lines(at, col, 8);
+  for (const k of ['sh', 'el', 'hip', 'kn']) {
+    const p = at(k); ctx.beginPath(); ctx.arc(p.x, p.y, 7, 0, 7); ctx.fillStyle = col; ctx.fill(); ctx.strokeStyle = '#0e0f13'; ctx.lineWidth = 2; ctx.stroke();
+  }
+  // Angle labels sit outside the bend: opposite the sum of the unit vectors to the two neighbours.
+  for (const [key] of ex.live) {
+    if (!LABEL_AT[key]) continue; // torso / upper arm / body line are not joints, the panel shows them
+    const [p, a, b] = LABEL_AT[key].map(k => at(k)), u = unit(a.x - p.x, a.y - p.y), v = unit(b.x - p.x, b.y - p.y);
+    let o = unit(-(u.x + v.x), -(u.y + v.y));
+    if (Math.hypot(u.x + v.x, u.y + v.y) < 0.3) { const sg = u.y < 0 ? -1 : 1; o = { x: sg * u.y, y: -sg * u.x }; } // nearly straight: go sideways, rightwards
+    pill(ctx, `${Math.round(S[key][i])}°`, p.x + o.x * 68, p.y + o.y * 50, C.ink);
+  }
+  const gap = r?.gap;
+  if (gap && Math.abs(S.t[i] - S.t[gap.i]) <= 300) { // biggest gap, shown for 0.6 s around its moment
+    const p = at(gap.joint); ctx.strokeStyle = C.bad; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(p.x, p.y, 30, 0, 7); ctx.stroke();
+    pill(ctx, gap.label, p.x, p.y - 66, C.bad);
+  }
+  ctx.restore();
+}
+const unit = (x, y) => { const l = Math.hypot(x, y) || 1; return { x: x / l, y: y / l }; };
+function pill(ctx, s, cx, cy, color) { // small dark rounded label centred on cx, cy
+  ctx.font = font(24, 700); ctx.textBaseline = 'middle'; const w = ctx.measureText(s).width + 20;
+  cx = Math.max(w / 2 + 8, Math.min(PX - 8 - w / 2, cx)); // keep it on the video, off the panel
+  ctx.fillStyle = 'rgba(10,11,15,.82)'; round(ctx, cx - w / 2, cy - 18, w, 36, 10); ctx.fill();
+  text(ctx, s, cx, cy, font(24, 700), color, 'center');
 }
 
 const scoreColor = s => s >= 85 ? C.good : s >= 65 ? C.warn : C.bad;

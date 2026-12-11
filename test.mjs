@@ -95,3 +95,25 @@ assert.deepEqual(at(9800), [-1, 0, 4]);
 assert.ok(Math.abs(stateAt(sq, 1600).speed) > 50, 'knee moving fast mid-descent');
 for (const r of sq.reps) assert.ok(r.toWork > 0.3 && r.back > 0.3 && r.peak < 100, JSON.stringify(r).slice(0, 120));
 console.log('panel ok');
+
+// ghost rep + real distances: 4 squats, rep 3 only goes 75% down
+import { ghostAt } from './analyze.js';
+const fr = [];
+for (let t = 0; t <= 10000; t += 33) { const k = t / 1000 - 1, s = k < 0 || k > 8 ? 0 : (1 - Math.cos(Math.PI * k)) / 2; fr.push(frame(t, squat(k > 4 && k < 6 ? s * 0.75 : s))); }
+let gh = analyze(fr);
+assert.equal(gh.reps.length, 4);
+assert.ok(gh.ref !== 2 && gh.reps[gh.ref].score === Math.max(...gh.reps.map(r => r.score)), `ref ${gh.ref}`);
+assert.equal(gh.reps[gh.ref].gap, undefined);
+assert.match(gh.reps[2].gap.label, /^(Knee|Hip|Torso lean) \d+° off$/, JSON.stringify(gh.reps[2].gap));
+assert.ok(Math.abs(gh.S.t[gh.reps[2].gap.i] - 6000) < 400, 'gap at the bottom of rep 3');
+assert.equal(gh.reps[0].travelCm, undefined); assert.equal(gh.speedLossPct, undefined);
+gh = analyze(fr, undefined, 180); // body 160 px nose-to-ankle-ish
+assert.match(gh.reps[2].gap.label, /^\w+ \d+ cm off$/, gh.reps[2].gap.label);
+for (const r of gh.reps) assert.ok(r.travelCm > 10 && r.upCms > 5 && r.peakCms >= r.upCms, JSON.stringify([r.travelCm, r.upCms, r.peakCms]));
+assert.ok(gh.reps[2].travelCm < gh.reps[0].travelCm, 'shallow rep travels less');
+assert.ok(Number.isFinite(gh.speedLossPct));
+// time warp: ref frames 0..10 onto a rep twice as long at 20..40, anchor shift applied
+const lin = { x: [...Array(41).keys()], y: Array(41).fill(0) }, Pw = { sh: lin, el: lin, wr: lin, hip: lin, kn: lin, an: { x: Array(41).fill(0).map((_, i) => i < 20 ? 0 : 7), y: Array(41).fill(0) } };
+const g = ghostAt(Pw, Pw.sh.x.map(i => i * 100), { start: 0, end: 10 }, { start: 20, end: 40 }, 30, 'an');
+assert.equal(g.j, 5); assert.equal(g.pts.kn.x, 5 + 7); assert.equal(g.pts.an.x, 7);
+console.log('ghost ok');
