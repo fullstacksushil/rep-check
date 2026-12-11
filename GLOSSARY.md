@@ -48,6 +48,18 @@ _Avoid_: manual exercise, unsupported exercise
 A short instruction telling the lifter how to fix a failed check.
 _Avoid_: tip, hint, feedback
 
+**Strong point**:
+A check the lifter passed on most reps of a set, said back to them as praise.
+_Avoid_: positive, highlight, win
+
+**Drill**:
+A short practice exercise suggested to fix a failed check.
+_Avoid_: tip, homework, corrective
+
+**Coach report**:
+A one-page printable summary of one graded set: score, reps, speed, still frames, strong points, the main fix and drills.
+_Avoid_: PDF, summary, export
+
 ## Record
 
 **Log**:

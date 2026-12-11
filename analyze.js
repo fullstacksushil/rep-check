@@ -141,7 +141,7 @@ export const EX = {
     return [
       C('Depth', g(knee, 95, 110, false), `Good depth, knee ${d(knee)}`, `Squat deeper, knee only bent to ${d(knee)}`),
       C('Full lockout', g(top, 165, 155, true), 'Stood all the way up', `Stand fully up, knee ${d(top)} at the top`),
-      C('Chest up', g(lean, 45, 55, false), `Torso lean ${d(lean)}`, `Keep your chest up, leaned ${d(lean)} at the bottom`),
+      C('Chest up', g(lean, 45, 55, false), `Torso stayed upright, lean ${d(lean)}`, `Keep your chest up, leaned ${d(lean)} at the bottom`),
     ];
   } },
   deadlift: { name: 'Deadlift', signal: 'hip', peak: 'max',
@@ -248,3 +248,24 @@ export function analyze(frames, force, heightCm) {
     fixes: Object.values(fixes).sort((a, b) => b.bad - a.bad || b.count - a.count),
   };
 }
+
+// Strong points: the two checks passed on the most reps, in plain words (the pass cue minus its per-rep number).
+export function strongPoints(reps) {
+  const n = {};
+  for (const r of reps) for (const c of r.checks) if (c.status === 'good') (n[c.label] ||= { label: c.label, count: 0, text: c.cue.replace(/, [^,]*\d.*$/, '') }).count++;
+  return Object.values(n).sort((a, b) => b.count - a.count).slice(0, 2); // stable sort: ties keep check order
+}
+
+// Drills: one per (exercise, failed check), worst fix first, topped up with generic ones to three.
+// ponytail: one fixed drill per check; no sets/reps tuning to the lifter's level.
+const DRILLS = {
+  squat: { Depth: 'Pause squats, 3 s at the bottom, 3×5', 'Full lockout': 'Squeeze glutes and stand tall for 1 s at the top of every rep', 'Chest up': 'Goblet squats, weight held at the chest, 3×8' },
+  deadlift: { 'Hip lockout': 'Glute bridges, 1 s squeeze at the top, 3×12', 'Knees locked': 'Rack pulls from knee height, finish with straight legs, 3×5' },
+  pushup: { Depth: 'Push-ups down to a fist-height target under the chest, 3×8', 'Full lockout': 'Straight-arm plank, push the floor away, 3×30 s', 'Body straight': 'Forearm plank with glutes tight, 3×30 s' },
+  curl: { 'Full curl': 'Light curls with a 1 s squeeze at the top, 3×10', 'Full extension': 'Curls with a pause at the bottom, arms straight, 3×10', 'Elbow pinned': 'Curls with your back and elbows against a wall, 3×10', 'No swing': 'Seated curls on a bench, 3×10' },
+  press: { 'Full lockout': 'Overhead holds at lockout, 3×20 s', 'Full range': 'Presses from a dead stop at the shoulders, 3×5', 'No lean back': 'Half-kneeling one-arm press, 3×8 per side' },
+  pullup: { 'Full hang': 'Dead hangs, 3×30 s', 'Chin over bar': 'Slow negatives from chin over the bar, 3×5', 'No kipping': 'Scapular pull-ups from a still hang, 3×8' },
+  any: { Control: 'Tempo reps: 3 s down, 1 s pause, 3×6 light' },
+};
+const GENERIC = ['Tempo reps: 3 s down, 1 s pause, 3×6 light', 'Warm-up sets at half weight with the same form, 2×8', 'Film the next set side-on, whole body in frame'];
+export const drills = (key, fixes) => [...new Set([...fixes.map(f => DRILLS[key]?.[f.label] ?? DRILLS.any[f.label]).filter(Boolean), ...GENERIC])].slice(0, 3);

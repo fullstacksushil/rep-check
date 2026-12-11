@@ -117,3 +117,15 @@ const lin = { x: [...Array(41).keys()], y: Array(41).fill(0) }, Pw = { sh: lin, 
 const g = ghostAt(Pw, Pw.sh.x.map(i => i * 100), { start: 0, end: 10 }, { start: 20, end: 40 }, 30, 'an');
 assert.equal(g.j, 5); assert.equal(g.pts.kn.x, 5 + 7); assert.equal(g.pts.an.x, 7);
 console.log('ghost ok');
+
+// strong points + drills
+import { strongPoints, drills } from './analyze.js';
+const half = analyze(run(4, s => squat(s * 0.45)));
+const sp = strongPoints(half.reps);
+assert.equal(sp.length, 2); assert.ok(!sp.some(p => p.label === 'Depth'), JSON.stringify(sp));
+for (const p of sp) assert.ok(p.count === 4 && !/\d/.test(p.text), JSON.stringify(p));
+const dr = drills('squat', half.fixes);
+assert.equal(dr.length, 3); assert.match(dr[0], /^Pause squats/); assert.equal(new Set(dr).size, 3);
+assert.equal(drills('curl', []).length, 3); // clean set: generic only
+assert.deepEqual(drills('squat', [{ label: 'Control' }]).slice(0, 2), ['Tempo reps: 3 s down, 1 s pause, 3×6 light', 'Warm-up sets at half weight with the same form, 2×8']); // no duplicate
+console.log('report ok');

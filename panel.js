@@ -3,7 +3,8 @@
 import { EX, ghostAt } from './analyze.js';
 
 export const W = 1080, H = 1920;
-const PX = 632, PY = 24, PW = 424, PH = H - 48, PAD = 28; // panel box
+export const PX = 632; // panel left edge: the video area is x < PX
+const PY = 24, PW = 424, PH = H - 48, PAD = 28; // panel box
 const C = { ink: '#f2f3f5', muted: '#9a9fab', line: 'rgba(255,255,255,.14)', accent: '#4cc9f0', good: '#7ee081', warn: '#ffc145', bad: '#ff5d5d' };
 const font = (px, w = 600) => `${w} ${px}px system-ui, -apple-system, sans-serif`;
 
@@ -134,6 +135,7 @@ export function drawFrame(ctx, video, an, tMs) {
   const by = PY + PH - 112;
   ctx.fillStyle = bg; round(ctx, x - 8, by, w + 16, 88, 18); ctx.fill();
   wrap(ctx, cue, x + 10, by + 15, w - 20, font(26, 700), last ? '#0e0f13' : C.ink, 2);
+  return T; // video px -> canvas, for cropping stills
 }
 
 // Coach lines on the video, analyzed side only: ghost of the best rep, bar path, limbs, joints, angle labels, biggest gap.
