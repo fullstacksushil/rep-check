@@ -98,7 +98,8 @@ export const PEN = { good: 0, warn: 10, bad: 25 };
 
 // w = the working part of the rep, p = w padded with the rest position on both sides.
 export const EX = {
-  squat: { name: 'Squat', signal: 'knee', peak: 'min', checks: (w, p) => {
+  squat: { name: 'Squat', signal: 'knee', peak: 'min',
+    phases: ['standing', 'down', 'bottom', 'up'], live: [['knee', 'Knee'], ['hip', 'Hip'], ['torso', 'Torso lean']], checks: (w, p) => {
     const knee = w.min('knee'), top = p.max('knee'), lean = w.at('torso', w.argmin('knee'));
     return [
       C('Depth', g(knee, 95, 110, false), `Good depth, knee ${d(knee)}`, `Squat deeper, knee only bent to ${d(knee)}`),
@@ -106,14 +107,16 @@ export const EX = {
       C('Chest up', g(lean, 45, 55, false), `Torso lean ${d(lean)}`, `Keep your chest up, leaned ${d(lean)} at the bottom`),
     ];
   } },
-  deadlift: { name: 'Deadlift', signal: 'hip', peak: 'max', checks: (w, p) => {
+  deadlift: { name: 'Deadlift', signal: 'hip', peak: 'max',
+    phases: ['floor', 'pull', 'lockout', 'lower'], live: [['hip', 'Hip'], ['knee', 'Knee'], ['torso', 'Torso lean']], checks: (w, p) => {
     const hip = p.max('hip'), knee = p.at('knee', p.argmax('hip'));
     return [
       C('Hip lockout', g(hip, 170, 160, true), 'Hips fully locked out', `Push the hips through, ${d(hip)} at the top`),
       C('Knees locked', g(knee, 165, 155, true), 'Knees straight at the top', `Straighten your knees at the top, ${d(knee)}`),
     ];
   } },
-  pushup: { name: 'Push-up', signal: 'elbow', peak: 'min', checks: (w, p) => {
+  pushup: { name: 'Push-up', signal: 'elbow', peak: 'min',
+    phases: ['top', 'down', 'bottom', 'up'], live: [['elbow', 'Elbow'], ['body', 'Body line'], ['torso', 'Body from vertical']], checks: (w, p) => {
     const bottom = w.min('elbow'), top = p.max('elbow'), line = w.min('body');
     return [
       C('Depth', g(bottom, 95, 110, false), `Good depth, elbow ${d(bottom)}`, `Go lower, elbow only bent to ${d(bottom)}`),
@@ -121,7 +124,8 @@ export const EX = {
       C('Body straight', g(line, 165, 155, true), 'Body in a straight line', `Keep hips in line with shoulders and ankles, bent to ${d(line)}`),
     ];
   } },
-  curl: { name: 'Bicep curl', signal: 'elbow', peak: 'min', checks: (w, p) => {
+  curl: { name: 'Bicep curl', signal: 'elbow', peak: 'min',
+    phases: ['bottom', 'curl', 'squeeze', 'lower'], live: [['elbow', 'Elbow'], ['upperArm', 'Upper arm from vertical'], ['torso', 'Torso lean']], checks: (w, p) => {
     const top = w.min('elbow'), bottom = p.max('elbow'), arm = w.max('upperArm'), swing = p.range('torso');
     return [
       C('Full curl', g(top, 60, 75, false), `Full curl, elbow ${d(top)}`, `Curl higher, elbow only bent to ${d(top)}`),
@@ -130,7 +134,8 @@ export const EX = {
       C('No swing', g(swing, 8, 15, false), 'No body swing', `Stop swinging, torso moved ${d(swing)}`),
     ];
   } },
-  press: { name: 'Overhead press', signal: 'elbow', peak: 'max', checks: (w, p) => {
+  press: { name: 'Overhead press', signal: 'elbow', peak: 'max',
+    phases: ['rack', 'press', 'lockout', 'lower'], live: [['elbow', 'Elbow'], ['upperArm', 'Upper arm from vertical'], ['torso', 'Torso lean']], checks: (w, p) => {
     const top = p.max('elbow'), bottom = p.min('elbow'), lean = p.max('torso');
     return [
       C('Full lockout', g(top, 160, 150, true), 'Arms locked out overhead', `Press all the way up, elbow ${d(top)}`),
@@ -138,7 +143,8 @@ export const EX = {
       C('No lean back', g(lean, 12, 20, false), 'Torso stayed upright', `Squeeze glutes, torso leaned ${d(lean)}`),
     ];
   } },
-  pullup: { name: 'Pull-up', signal: 'elbow', peak: 'min', checks: (w, p) => {
+  pullup: { name: 'Pull-up', signal: 'elbow', peak: 'min',
+    phases: ['hang', 'pull', 'top', 'lower'], live: [['elbow', 'Elbow'], ['torso', 'Torso swing']], checks: (w, p) => {
     const hang = p.max('elbow'), chin = w.at('chinGap', w.argmin('elbow')), kip = p.range('torso');
     return [
       C('Full hang', g(hang, 155, 145, true), 'Full hang at the bottom', `Hang all the way down, elbow ${d(hang)}`),
@@ -155,13 +161,23 @@ export function analyze(frames, force) {
   const key = force || classify(S);
   if (!key) return { error: 'Could not tell which exercise this is. Pick it below.' };
   const ex = EX[key], pad = 15, n = S.t.length;
-  const reps = countReps(S[ex.signal], ex.peak)
+  const v = S[ex.signal];
+  // Joint speed in °/s (no height input, so no m/s), signed: + = angle opening.
+  const speed = smooth(v.map((_, i) => { const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1); return (v[b] - v[a]) / (((S.t[b] - S.t[a]) / 1000) || 1); }));
+  const reps = countReps(v, ex.peak)
     .filter(r => S.t[r.end] - S.t[r.start] > 250) // ignore jitter
     .map(r => {
       const w = win(S, r.start, r.end), p = win(S, Math.max(0, r.start - pad), Math.min(n - 1, r.end + pad));
       const secs = w.secs.toFixed(1);
       const checks = [...ex.checks(w, p), C('Control', g(w.secs, 0.8, 0.5, true), `Controlled, ${secs} s`, `Slow down, rep took ${secs} s`)];
-      return { t: S.t[r.start], score: Math.max(0, 100 - checks.reduce((s, c) => s + PEN[c.status], 0)), checks };
+      const peakI = ex.peak === 'min' ? w.argmin(ex.signal) : w.argmax(ex.signal);
+      let peakSpeed = 0; for (let i = r.start; i <= r.end; i++) peakSpeed = Math.max(peakSpeed, Math.abs(speed[i]));
+      return {
+        t: S.t[r.start], score: Math.max(0, 100 - checks.reduce((s, c) => s + PEN[c.status], 0)), checks,
+        // ponytail: times run between the 30% thresholds countReps uses, so they read a little short of the true rep.
+        start: r.start, end: r.end, peakI, peak: v[peakI], peakSpeed,
+        toWork: (S.t[peakI] - S.t[r.start]) / 1000, back: (S.t[r.end] - S.t[peakI]) / 1000,
+      };
     });
   const fixes = {};
   for (const r of reps) for (const c of r.checks) if (c.status !== 'good') {
@@ -170,7 +186,8 @@ export function analyze(frames, force) {
     if (c.status === 'bad') { f.bad++; f.cue = c.cue; }
   }
   return {
-    exercise: key, name: ex.name, side, reps,
+    exercise: key, name: ex.name, side, reps, S, speed,
+    cx: pct(frames.map(f => (f.lm[HIP].x + f.lm[HIP + 1].x) / 2), 50), // where the person stands, for framing the export
     score: reps.length ? Math.round(reps.reduce((s, r) => s + r.score, 0) / reps.length) : 0,
     fixes: Object.values(fixes).sort((a, b) => b.bad - a.bad || b.count - a.count),
   };

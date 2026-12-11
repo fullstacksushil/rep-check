@@ -81,3 +81,17 @@ assert.equal(convert(100, 'lb', 'kg'), 45.4);
 assert.deepEqual(['Barbell Squat', 'Pullups', 'Chin-Up', 'Push-Up', 'Barbell Shoulder Press', 'Hammer Curls', 'Lying Leg Curls', 'Barbell Deadlift', 'Plank', 'Overhead press', 'Bicep curl', 'Push-up', 'Pull-up'].map(formKey),
   ['squat', 'pullup', 'pullup', 'pushup', 'press', 'curl', null, 'deadlift', null, 'press', 'curl', 'pushup', 'pullup']);
 console.log('store ok');
+
+// panel.js stateAt: 4 squats, bottom of rep k at t = 2000 + 2000k ms
+import { stateAt } from './panel.js';
+const sq = analyze(run(4, squat));
+const at = t => { const s = stateAt(sq, t); return [s.ri, s.phase, s.done]; };
+assert.deepEqual(at(500), [-1, 0, 0]);
+assert.deepEqual(at(1600), [0, 1, 0]);
+assert.deepEqual(at(2000), [0, 2, 0]);
+assert.deepEqual(at(2400), [0, 3, 0]);
+assert.deepEqual(at(4000).slice(0, 2), [1, 2]);
+assert.deepEqual(at(9800), [-1, 0, 4]);
+assert.ok(Math.abs(stateAt(sq, 1600).speed) > 50, 'knee moving fast mid-descent');
+for (const r of sq.reps) assert.ok(r.toWork > 0.3 && r.back > 0.3 && r.peak < 100, JSON.stringify(r).slice(0, 120));
+console.log('panel ok');

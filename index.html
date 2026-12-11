@@ -30,7 +30,7 @@ button.rec { background: var(--bad); color: #fff; }
 .tag.live::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: var(--bad); }
 .row { display: flex; gap: 12px; }
 .row .primary, .row .rec { flex: 1; }
-#video { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+#video, #playback { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 .score { display: flex; align-items: baseline; gap: 12px; }
 .score b { font-size: 72px; line-height: 1; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -41,12 +41,12 @@ button.rec { background: var(--bad); color: #fff; }
 .item b { display: block; }
 .item span { color: var(--muted); }
 .list { display: flex; flex-direction: column; gap: 8px; }
-video.playback { width: 100%; max-height: 60dvh; border-radius: 16px; background: #000; }
+input[type=range] { padding: 0; accent-color: var(--accent); }
 .grow { flex: 1; min-width: 0; }
-input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 0 10px; width: 100%; }
+input, select { font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; box-sizing: border-box; height: 44px; padding: 0 10px; width: 100%; }
 input[type=number] { width: 64px; text-align: center; }
 label { display: flex; flex-direction: column; gap: 4px; flex: 1; color: var(--muted); font-size: 14px; }
-label input { width: 100% !important; text-align: left !important; font-size: 18px; }
+label input, label select { width: 100% !important; text-align: left !important; font-size: 18px; }
 .plan { align-items: center; }
 .plan input { flex: none; }
 .plan button, .set button { min-height: 44px; min-width: 44px; padding: 0; background: none; color: var(--muted); font-size: 22px; }
@@ -77,10 +77,10 @@ body.resting main { padding-bottom: 200px; }
     <p id="planSum"></p>
     <div class="list" id="plan"></div>
     <div class="row">
-      <input id="addEx" list="exlist" placeholder="Add exercise, e.g. Barbell Squat" aria-label="Exercise name" autocomplete="off">
+      <input id="addEx" type="search" placeholder="Add exercise, e.g. squat" aria-label="Search exercises" autocomplete="off" enterkeyhint="done">
       <button id="add">Add</button>
     </div>
-    <datalist id="exlist"></datalist>
+    <div class="list" id="sugg"></div>
     <div class="row">
       <label>Rest between sets (s)<input id="restIn" type="number" min="0" max="600" step="15" inputmode="numeric"></label>
       <label>Weight unit<select id="unitIn"><option>kg</option><option>lb</option></select></label>
@@ -124,7 +124,11 @@ body.resting main { padding-bottom: 200px; }
     </div>
     <button class="primary" id="next">Next set</button>
     <div class="list" id="fixes"></div>
-    <video class="playback" id="playback" controls playsinline></video>
+    <div class="stage"><canvas id="graded" width="1080" height="1920" aria-label="Your set with stats. Tap to play or pause."></canvas></div>
+    <div class="row">
+      <button id="play">Play</button>
+      <input id="seek" class="grow" type="range" min="0" max="1000" value="0" aria-label="Video position">
+    </div>
     <h2 id="repsHead">Reps</h2>
     <div class="list" id="reps"></div>
     <p class="small">Wrong exercise? Pick the right one:</p>
@@ -164,6 +168,7 @@ body.resting main { padding-bottom: 200px; }
     <button class="primary" data-home>Back</button>
   </section>
   <video id="video" playsinline muted></video>
+  <video id="playback" playsinline muted preload="auto"></video>
 </main>
 
 <div class="restbar" id="restbar" hidden role="timer" aria-live="off">
@@ -178,6 +183,7 @@ body.resting main { padding-bottom: 200px; }
 <script type="module">
 import { PoseLandmarker, FilesetResolver, DrawingUtils } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/vision_bundle.mjs';
 import { analyze, EX } from './analyze.js';
+import { drawFrame } from './panel.js';
 import { today, planProgress, lastWeight, byDay, trend, formKey } from './store.js';
 
 const WASM = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.3.0/wasm';
@@ -219,7 +225,7 @@ ready.then(() => { $('rec').disabled = recording; $('tag').textContent = 'Step i
 
 fetch(DB + 'dist/exercises.json').then(r => r.json()).then(a => {
   db = new Map(a.map(e => [e.name, e]));
-  $('exlist').innerHTML = a.map(e => `<option value="${esc(e.name)}">`).join('');
+  if (document.activeElement === $('addEx')) suggest();
 }).catch(() => {}); // offline: names are free text anyway
 
 function unlockAudio() { audio ||= new AudioContext(); audio.resume(); } // must happen inside a tap on iOS
@@ -362,7 +368,7 @@ async function stopRecording() {
   blob = new Blob(chunks, { type: recorder.mimeType || 'video/webm' });
   if (videoUrl) URL.revokeObjectURL(videoUrl);
   $('playback').src = videoUrl = URL.createObjectURL(blob);
-  an = analyze(frames, setEx ? formKey(setEx) : undefined);
+  an = analyze(frames, setEx ? formKey(setEx) : undefined); exported = null;
   const ex = setEx ?? (an.error ? '' : an.name);
   entry = { id: Date.now(), day: today(), ex, reps: an.reps?.length || 0, weight: lastWeight(log, ex), unit: cfg.unit, score: an.reps?.length ? an.score : null };
   log.push(entry); save();
@@ -378,6 +384,7 @@ function leaveResult() {
 
 function render() {
   const r = an;
+  $('save').textContent = 'Save video'; dirty = true;
   const cur = progress().items.find(i => i.ex === setEx);
   $('setline').textContent = setEx ? `${setEx} · set ${log.filter(s => s.day === entry.day && s.ex === setEx).indexOf(entry) + 1}${cur ? ` of ${cur.sets}` : ''}` : 'Free recording';
   $('repsIn').value = entry.reps; $('wtIn').value = entry.weight;
@@ -460,9 +467,22 @@ $('add').onclick = () => {
   if (!ex) return $('addEx').focus();
   const last = [...log].reverse().find(s => s.ex === ex);
   plan.push({ ex, sets: 3, reps: last?.reps || 8 }); save();
-  $('addEx').value = ''; home();
+  $('addEx').value = ''; $('sugg').innerHTML = ''; home();
 };
 $('addEx').onkeydown = e => { if (e.key === 'Enter') $('add').click(); };
+
+// Own suggestion list: <datalist> doesn't show on Firefox Android and barely on iOS.
+const STARTERS = ['Barbell Squat', 'Barbell Deadlift', 'Pushups', 'Barbell Curl', 'Barbell Shoulder Press', 'Pullups', 'Barbell Bench Press - Medium Grip', 'Plank'];
+function suggest() {
+  const words = $('addEx').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hits = !words.length ? STARTERS.filter(n => db.has(n) || !db.size)
+    : [...db.keys()].filter(n => words.every(w => n.toLowerCase().includes(w)))
+      .sort((a, b) => !!formKey(b) - !!formKey(a) || a.length - b.length).slice(0, 8); // graded ones first, then shortest
+  $('sugg').innerHTML = hits.map(n => `<button class="item" data-s="${esc(n)}"><div class="grow"><b>${esc(n)}</b><span class="small">${formKey(n) ? 'form check' : 'log only'}${db.get(n)?.equipment ? ' · ' + esc(db.get(n).equipment) : ''}</span></div></button>`).join('')
+    || (db.size ? '<p class="small">No match. Tap Add to use your own name.</p>' : '');
+}
+$('addEx').oninput = $('addEx').onfocus = suggest;
+$('sugg').onclick = e => { const n = e.target.closest('[data-s]')?.dataset.s; if (n) { $('addEx').value = n; $('add').click(); } };
 $('plan').onchange = e => { const { i, f } = e.target.dataset; if (f) { plan[i][f] = Math.max(1, Math.round(+e.target.value) || 1); save(); home(); } };
 $('plan').onclick = e => { const i = e.target.closest('[data-del]')?.dataset.del; if (i != null) { plan.splice(i, 1); save(); home(); } };
 $('restIn').onchange = () => { cfg.rest = Math.max(0, Math.round(+$('restIn').value) || 0); save(); };
@@ -495,12 +515,12 @@ $('discard').onclick = () => { log = log.filter(s => s !== entry); entry = null;
 $('chips').onclick = e => {
   const k = e.target.closest('[data-k]')?.dataset.k;
   if (!k) return;
-  an = analyze(frames, k);
+  an = analyze(frames, k); exported = null;
   if (!setEx) entry.ex = an.name;
   entry.reps = an.reps?.length || 0; entry.score = entry.reps ? an.score : null; save();
   render();
 };
-$('reps').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t) { $('playback').currentTime = Math.max(0, t / 1000 - 0.5); $('playback').play(); } };
+$('reps').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t && !exporting) { pb.currentTime = Math.max(0, t / 1000 - 0.5); pb.play(); scrollTo({ top: 0, behavior: 'smooth' }); } };
 
 $('mHome').onclick = home;
 $('mLog').onclick = () => {
@@ -511,12 +531,58 @@ $('mLog').onclick = () => {
   nextSet();
 };
 
+// ---- Graded playback: the hidden <video> drives the canvas with the stat panel ----
+const pb = $('playback'), gcanvas = $('graded'), gctx = gcanvas.getContext('2d');
+let dirty = true, lastPbT = -1, exported = null, exporting = false;
+const duration = () => isFinite(pb.duration) ? pb.duration : (frames.at(-1)?.t || 1000) / 1000;
+(function gradedLoop() {
+  requestAnimationFrame(gradedLoop);
+  if ($('result').hidden || pb.readyState < 2 || (!dirty && pb.currentTime === lastPbT)) return;
+  dirty = false; lastPbT = pb.currentTime;
+  drawFrame(gctx, pb, an, pb.currentTime * 1000);
+  $('seek').value = Math.round(pb.currentTime / duration() * 1000);
+  if (exporting) $('save').textContent = `Rendering… ${Math.round(pb.currentTime / duration() * 100)}%`;
+})();
+// Chrome's recorded webm has no duration until you seek past the end once.
+pb.onloadedmetadata = () => { if (pb.duration === Infinity) { pb.currentTime = 1e101; pb.ontimeupdate = () => { pb.ontimeupdate = null; pb.currentTime = 0; }; } };
+pb.onseeked = () => { dirty = true; };
+pb.onplay = () => { $('play').textContent = 'Pause'; };
+pb.onpause = pb.onended = () => { $('play').textContent = 'Play'; };
+const togglePlay = () => { if (exporting) return; pb.paused ? pb.play() : pb.pause(); };
+$('play').onclick = togglePlay;
+gcanvas.onclick = togglePlay;
+$('seek').oninput = () => { if (!exporting) pb.currentTime = $('seek').value / 1000 * duration(); };
+
+// Re-record the canvas in real time so the saved clip has the panel. Takes as long as the set.
+async function exportGraded() {
+  exporting = true; pb.pause();
+  await new Promise(r => { pb.onseeked = () => { dirty = true; r(); }; pb.currentTime = 0; });
+  pb.onseeked = () => { dirty = true; };
+  const out = [], rec = new MediaRecorder(gcanvas.captureStream(30), { ...(MIME && { mimeType: MIME }), videoBitsPerSecond: 8e6 });
+  rec.ondataavailable = e => e.data.size && out.push(e.data);
+  rec.start(1000);
+  await pb.play();
+  await new Promise(r => pb.addEventListener('ended', r, { once: true }));
+  await new Promise(r => { rec.onstop = r; rec.stop(); });
+  exporting = false;
+  return new Blob(out, { type: rec.mimeType || 'video/webm' });
+}
+
 $('save').onclick = async () => {
-  const file = new File([blob], `rep-check.${blob.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: blob.type });
+  if (exporting) return;
+  if (an && !an.error && !exported) {
+    try { exported = await exportGraded(); } catch { exporting = false; exported = blob; }
+    $('save').textContent = 'Share video'; // sharing needs a fresh tap after the render
+    return;
+  }
+  const out = exported || blob;
+  const file = new File([out], `rep-check.${out.type.includes('mp4') ? 'mp4' : 'webm'}`, { type: out.type });
   if (navigator.canShare?.({ files: [file] })) {
     try { return await navigator.share({ files: [file] }); } catch (e) { if (e.name === 'AbortError') return; }
   }
-  Object.assign(document.createElement('a'), { href: videoUrl, download: file.name }).click();
+  const url = URL.createObjectURL(out);
+  Object.assign(document.createElement('a'), { href: url, download: file.name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 
 home();
